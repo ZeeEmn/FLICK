@@ -3,7 +3,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 
-namespace Rewind;
+namespace Flick;
 // A single range timeline with two draggable markers and a passive playback indicator.
 internal sealed class TrimTimeline : FrameworkElement
 {

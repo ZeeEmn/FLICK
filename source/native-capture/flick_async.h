@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
  * Included by vsrc_ddagrab.c after its device/probe initialization helpers.
  */
-static void rewind_async_stop(DdagrabContext *dda)
+static void flick_async_stop(DdagrabContext *dda)
 {
     int i;
     if (dda->producer) {
@@ -27,7 +27,7 @@ static void rewind_async_stop(DdagrabContext *dda)
 #undef RW_CLOSE_HANDLE
 }
 
-static void rewind_frame_metadata(AVFrame *frame, DXGI_FORMAT format)
+static void flick_frame_metadata(AVFrame *frame, DXGI_FORMAT format)
 {
     frame->sample_aspect_ratio = (AVRational){1, 1};
     frame->color_range = AVCOL_RANGE_JPEG;
@@ -38,7 +38,7 @@ static void rewind_frame_metadata(AVFrame *frame, DXGI_FORMAT format)
 
 /* Only the producer accesses its own cache, queue message writes and immediate
  * context. Buffer reference counts protect textures leased downstream. */
-static int rewind_retry_pause(DdagrabContext *dda)
+static int flick_retry_pause(DdagrabContext *dda)
 {
     HANDLE wait[] = { dda->producer_stop, dda->producer_timer };
     LARGE_INTEGER due;
@@ -49,7 +49,7 @@ static int rewind_retry_pause(DdagrabContext *dda)
     return wake == WAIT_OBJECT_0+1 ? 0 : wake == WAIT_OBJECT_0 ? AVERROR_EXIT : AVERROR_EXTERNAL;
 }
 
-static int rewind_produce(AVFilterContext *avctx, int64_t epoch, uint8_t *test_pixels)
+static int flick_produce(AVFilterContext *avctx, int64_t epoch, uint8_t *test_pixels)
 {
     DdagrabContext *dda = avctx->priv;
     ID3D11Texture2D *texture = NULL;
@@ -78,7 +78,7 @@ static int rewind_produce(AVFilterContext *avctx, int64_t epoch, uint8_t *test_p
     if (slot < 0 || owner < 0) { dda->pool_busy_skips++; return 0; }
 
     frame = dda->queue_frames[owner];
-    if (dda->rewind_synthetic) {
+    if (dda->flick_synthetic) {
         /* Generated test input ONLY. The live path never uploads CPU pixels. */
         uint8_t shade = (uint8_t)(dda->queue_published % 240);
         for (i = 0; i < dda->width * dda->height; i++) {
@@ -99,7 +99,7 @@ static int rewind_produce(AVFilterContext *avctx, int64_t epoch, uint8_t *test_p
             for (;;) {
                 ret = next_frame_internal(avctx, &texture, 0);
                 if (ret != AVERROR(EAGAIN) || av_gettime_relative() >= retry_until) break;
-                ret = rewind_retry_pause(dda);
+                ret = flick_retry_pause(dda);
                 if (ret < 0) break;
                 dda->acquire_retry_polls++;
             }
@@ -128,7 +128,7 @@ static int rewind_produce(AVFilterContext *avctx, int64_t epoch, uint8_t *test_p
 publish:
     /* Generated input encodes its color index in PTS for post-decode lease
      * validation. Live capture always uses the actual publication timestamp. */
-    dda->queue_messages[slot]->pts = dda->rewind_synthetic ? dda->queue_published * INT64_C(16666) : av_gettime_relative() - epoch;
+    dda->queue_messages[slot]->pts = dda->flick_synthetic ? dda->queue_published * INT64_C(16666) : av_gettime_relative() - epoch;
     rwq_publish(&dda->queue, slot);
     dda->queue_published++;
     SetEvent(dda->frame_available);
@@ -139,7 +139,7 @@ fail:
     return ret == AVERROR(EAGAIN) ? 0 : ret;
 }
 
-static DWORD WINAPI rewind_producer_thread(void *opaque)
+static DWORD WINAPI flick_producer_thread(void *opaque)
 {
     AVFilterContext *avctx = opaque;
     DdagrabContext *dda = avctx->priv;
@@ -151,7 +151,7 @@ static DWORD WINAPI rewind_producer_thread(void *opaque)
     int64_t epoch, tick = 0, now, deadline, delay, next_tick;
     LARGE_INTEGER due;
     if (FAILED(com)) { ret = AVERROR_EXTERNAL; goto initialized; }
-    if (dda->rewind_synthetic) {
+    if (dda->flick_synthetic) {
         dda->raw_format = DXGI_FORMAT_B8G8R8A8_UNORM;
         dda->raw_width = 320; dda->raw_height = 180;
         if (dda->width <= 0) dda->width = 320;
@@ -164,14 +164,14 @@ initialized:
     dda->producer_init_result = ret;
     SetEvent(dda->producer_initialized);
     if (ret < 0 || WaitForMultipleObjects(2, startup, FALSE, INFINITE) != WAIT_OBJECT_0+1) goto end;
-    if (dda->rewind_synthetic) {
+    if (dda->flick_synthetic) {
         test_pixels = av_malloc((size_t)dda->width * dda->height * 4);
         if (!test_pixels) { ret = AVERROR(ENOMEM); goto end; }
     }
     epoch = av_gettime_relative();
     while (!atomic_load_explicit(&dda->producer_stopping, memory_order_acquire)) {
         now = av_gettime_relative();
-        ret = rewind_produce(avctx, epoch, test_pixels);
+        ret = flick_produce(avctx, epoch, test_pixels);
         if (ret < 0) break;
         tick++;
         now = av_gettime_relative();
@@ -193,7 +193,7 @@ initialized:
     }
 end:
     release_resource(&dda->probed_texture);
-    if (FAILED(rewind_release_frame(dda)) && ret >= 0) ret = AVERROR_EXTERNAL;
+    if (FAILED(flick_release_frame(dda)) && ret >= 0) ret = AVERROR_EXTERNAL;
     av_free(test_pixels);
     atomic_store_explicit(&dda->producer_error, ret, memory_order_release);
     SetEvent(dda->frame_available);
@@ -201,7 +201,7 @@ end:
     return 0;
 }
 
-static int rewind_async_start_probe(AVFilterContext *avctx)
+static int flick_async_start_probe(AVFilterContext *avctx)
 {
     DdagrabContext *dda = avctx->priv;
     ID3D10Multithread *protection = NULL;
@@ -223,13 +223,13 @@ static int rewind_async_start_probe(AVFilterContext *avctx)
     dda->producer_timer = CreateWaitableTimerExW(NULL, NULL, 2 /* HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
     if (!dda->producer_timer) dda->producer_timer = CreateWaitableTimerW(NULL, FALSE, NULL);
     if (!dda->producer_stop || !dda->producer_initialized || !dda->producer_run || !dda->frame_available || !dda->producer_timer) return AVERROR_EXTERNAL;
-    dda->producer = CreateThread(NULL, 0, rewind_producer_thread, avctx, 0, NULL);
+    dda->producer = CreateThread(NULL, 0, flick_producer_thread, avctx, 0, NULL);
     if (!dda->producer) return AVERROR_EXTERNAL;
     if (WaitForSingleObject(dda->producer_initialized, 10000) != WAIT_OBJECT_0) return AVERROR(ETIMEDOUT);
     return dda->producer_init_result;
 }
 
-static int rewind_async_start_frames(AVFilterContext *avctx)
+static int flick_async_start_frames(AVFilterContext *avctx)
 {
     DdagrabContext *dda = avctx->priv;
     int i, ret;
@@ -239,7 +239,7 @@ static int rewind_async_start_frames(AVFilterContext *avctx)
         if (!dda->queue_frames[i] || !dda->queue_messages[i]) return AVERROR(ENOMEM);
         ret = av_hwframe_get_buffer(dda->frames_ref, dda->queue_frames[i], 0);
         if (ret < 0) return ret;
-        rewind_frame_metadata(dda->queue_frames[i], dda->raw_format);
+        flick_frame_metadata(dda->queue_frames[i], dda->raw_format);
     }
     dda->producer_last = av_frame_alloc();
     if (!dda->producer_last) return AVERROR(ENOMEM);
@@ -249,7 +249,7 @@ static int rewind_async_start_frames(AVFilterContext *avctx)
 
 /* This try-pop contains no OS wait, DXGI call, allocation of GPU memory or
  * device-context operation. Only the filter thread calls FFmpeg graph APIs. */
-static int rewind_async_try_pop(DdagrabContext *dda, AVFrame **frame)
+static int flick_async_try_pop(DdagrabContext *dda, AVFrame **frame)
 {
     uint64_t claimed;
     int slot = rwq_read_claim(&dda->queue, &claimed, &dda->consumer_stale_drops);
@@ -260,7 +260,7 @@ static int rewind_async_try_pop(DdagrabContext *dda, AVFrame **frame)
     return *frame ? 0 : AVERROR(ENOMEM);
 }
 
-static int rewind_async_request_frame(AVFilterLink *outlink)
+static int flick_async_request_frame(AVFilterLink *outlink)
 {
     DdagrabContext *dda = outlink->src->priv;
     AVFrame *frame = NULL;
@@ -269,7 +269,7 @@ static int rewind_async_request_frame(AVFilterLink *outlink)
     for (;;) {
         error = atomic_load_explicit(&dda->producer_error, memory_order_acquire);
         if (error < 0) return error;
-        ret = rewind_async_try_pop(dda, &frame);
+        ret = flick_async_try_pop(dda, &frame);
         if (ret != AVERROR(EAGAIN)) break;
         /* FFmpeg's pull scheduler retries empty source filters. A notification
          * wait here avoids busy-spinning; it never holds up the producer. */
@@ -279,6 +279,6 @@ static int rewind_async_request_frame(AVFilterLink *outlink)
     if (ret < 0) return ret;
     /* Deliberately hold a GPU buffer lease while the synthetic producer keeps
      * publishing. This path is rejected unless generated test input is active. */
-    if (dda->rewind_test_delay_ms) Sleep(dda->rewind_test_delay_ms);
+    if (dda->flick_test_delay_ms) Sleep(dda->flick_test_delay_ms);
     return ff_filter_frame(outlink, frame);
 }

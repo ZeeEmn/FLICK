@@ -3,7 +3,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 
-namespace Rewind;
+namespace Flick;
 
 // Ordinary desktop overlay: never hooks/injects into a game's renderer or input.
 internal static class OverlayWindow
@@ -20,10 +20,6 @@ internal static class OverlayWindow
     [DllImport("gdi32.dll")] private static extern IntPtr CreateRoundRectRgn(int left,int top,int right,int bottom,int width,int height);
     [DllImport("user32.dll")] private static extern int SetWindowRgn(IntPtr window,IntPtr region,bool redraw);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr handle);
-    [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr window);
-    [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr window,IntPtr dc);
-    [DllImport("gdi32.dll")] private static extern int GetDeviceCaps(IntPtr dc,int index);
-    internal static int PrimaryRefreshRate(){IntPtr dc=GetDC(IntPtr.Zero);if(dc==IntPtr.Zero)return 60;try{return Math.Clamp(GetDeviceCaps(dc,116),60,240);}finally{ReleaseDC(IntPtr.Zero,dc);}}
     internal static void Round(Window window){
         IntPtr handle=new WindowInteropHelper(window).Handle;if(handle==IntPtr.Zero)return;
         var dpi=VisualTreeHelper.GetDpi(window);int width=(int)Math.Ceiling(window.ActualWidth*dpi.DpiScaleX),height=(int)Math.Ceiling(window.ActualHeight*dpi.DpiScaleY);if(width<=0||height<=0)return;
@@ -38,7 +34,6 @@ internal static class OverlayWindow
         SetStyle(handle,ExtendedStyle,new IntPtr(mouseOnly?style|NoActivate:style&~NoActivate));
         SetWindowPos(handle,IntPtr.Zero,0,0,0,0,0x0010|0x0001|0x0002|0x0004|0x0020);
     }
-    internal static bool IsMouseOnly(Window window)=>(GetStyle(new WindowInteropHelper(window).Handle,ExtendedStyle).ToInt64()&NoActivate)!=0;
     internal static Rect ScreenBounds(Window window)
     {
         var bounds=(System.Windows.Forms.Screen.PrimaryScreen??System.Windows.Forms.Screen.AllScreens[0]).Bounds;

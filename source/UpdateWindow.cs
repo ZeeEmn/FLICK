@@ -5,7 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Shell;
 
-namespace Rewind;
+namespace Flick;
 
 internal sealed class UpdateWindow : Window
 {

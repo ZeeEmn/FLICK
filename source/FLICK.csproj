@@ -5,24 +5,24 @@
     <UseWPF>true</UseWPF><UseWindowsForms>true</UseWindowsForms>
     <PlatformTarget>x64</PlatformTarget><RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained><PublishTrimmed>false</PublishTrimmed>
-    <Nullable>enable</Nullable><ImplicitUsings>disable</ImplicitUsings>
-    <AssemblyName>FLICK</AssemblyName><Product>FLICK</Product><Version>1.3.1</Version>
+    <Nullable>enable</Nullable><AllowUnsafeBlocks>true</AllowUnsafeBlocks><ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>FLICK</AssemblyName><Product>FLICK</Product><Version>1.4.0</Version>
     <DebugType>none</DebugType><DebugSymbols>false</DebugSymbols>
     <Deterministic>true</Deterministic><ApplicationIcon>Assets\flick.ico</ApplicationIcon>
     <DefaultItemExcludes>$(DefaultItemExcludes);**/obj/**;**/bin/**;gold-deps/**;release-tools/**;installer/**</DefaultItemExcludes>
     <ReleaseToolsDirectory Condition="'$(ReleaseToolsDirectory)' == ''">$(MSBuildProjectDirectory)/release-tools</ReleaseToolsDirectory>
-    <ProfileToolsDirectory Condition="'$(ProfileToolsDirectory)' == ''">$(MSBuildProjectDirectory)/profile-tools/v1.3.1</ProfileToolsDirectory>
-    <BridgeToolsDirectory Condition="'$(BridgeToolsDirectory)' == ''">$(MSBuildProjectDirectory)/bridge-tools/v1.3.1</BridgeToolsDirectory>
+    <ProfileToolsDirectory Condition="'$(ProfileToolsDirectory)' == ''">$(MSBuildProjectDirectory)/profile-tools/v1.4.0</ProfileToolsDirectory>
+    <BridgeToolsDirectory Condition="'$(BridgeToolsDirectory)' == ''">$(MSBuildProjectDirectory)/bridge-tools/v1.4.0</BridgeToolsDirectory>
   </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="GoldToolHashes.json" LogicalName="Rewind.GoldToolHashes.json" />
-    <EmbeddedResource Include="Assets/PatchNotes.txt" LogicalName="Rewind.PatchNotes.txt" />
-    <EmbeddedResource Include="installer/ApplyUpdate.ps1" LogicalName="Rewind.ApplyUpdate.ps1" />
+    <EmbeddedResource Include="GoldToolHashes.json" LogicalName="Flick.GoldToolHashes.json" />
+    <EmbeddedResource Include="Assets/PatchNotes.txt" LogicalName="Flick.PatchNotes.txt" />
+    <EmbeddedResource Include="installer/ApplyUpdate.ps1" LogicalName="Flick.ApplyUpdate.ps1" />
     <PackageReference Include="NAudio" Version="2.2.1" />
     <Resource Include="Assets\Fonts\*.ttf" />
     <Content Include="Assets\flick.ico;Assets\flick.png" CopyToOutputDirectory="PreserveNewest" />
-    <ReleaseVideoTool Include="$(ReleaseToolsDirectory)/flick-transcoder.exe;$(ProfileToolsDirectory)/flick-profile-capture.exe;$(ReleaseToolsDirectory)/flick-screenshot.exe;$(ReleaseToolsDirectory)/ffmpeg.exe;$(ReleaseToolsDirectory)/ffprobe.exe;$(ReleaseToolsDirectory)/rewind-desktop-capture.exe;$(BridgeToolsDirectory)/rewind_desktop_bridge.dll" />
-    <ReleaseVideoTool Condition="'$(WgcToolsDirectory)' != ''" Include="$(WgcToolsDirectory)/flick-wgc-capture.exe;$(WgcToolsDirectory)/rewind_wgc_bridge.dll" />
+    <ReleaseVideoTool Include="$(ReleaseToolsDirectory)/flick-transcoder.exe;$(ProfileToolsDirectory)/flick-profile-capture.exe;$(ReleaseToolsDirectory)/flick-screenshot.exe;$(ReleaseToolsDirectory)/ffmpeg.exe;$(ReleaseToolsDirectory)/ffprobe.exe;$(ReleaseToolsDirectory)/flick-desktop-capture.exe;$(BridgeToolsDirectory)/flick_desktop_bridge.dll" />
+    <ReleaseVideoTool Condition="'$(WgcToolsDirectory)' != ''" Include="$(WgcToolsDirectory)/flick-wgc-capture.exe;$(WgcToolsDirectory)/flick_wgc_bridge.dll" />
     <Content Include="@(ReleaseVideoTool)" Link="tools/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="RequireVideoTools" BeforeTargets="PrepareForBuild">

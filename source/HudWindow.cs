@@ -4,16 +4,14 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Controls;
 
-namespace Rewind;
+namespace Flick;
 // No polling, render subscription or animation clock: only explicit state/geometry updates.
 internal sealed class HudWindow : Window
 {
     private System.Drawing.Rectangle cachedArea;
     private string? displayName;
-    internal static long GeometryQueries {get;private set;}
     private void RefreshWorkArea()
     {
-        GeometryQueries++;
         var display=System.Windows.Forms.Screen.AllScreens.FirstOrDefault(screen=>
             string.Equals(screen.DeviceName,displayName,StringComparison.OrdinalIgnoreCase))
             ??System.Windows.Forms.Screen.PrimaryScreen;
@@ -23,8 +21,6 @@ internal sealed class HudWindow : Window
     private readonly record struct HudState(bool Enabled,string Position,bool Active,bool Microphone,string? Display);
     private HudState? requested;
     private (int X,int Y,int Width,int Height,bool Visible)? placement;
-    internal long VisualUpdates {get;private set;}
-    internal long PlacementUpdates {get;private set;}
     [DllImport("user32.dll",EntryPoint="GetWindowLongPtrW")]private static extern IntPtr GetStyle(IntPtr handle,int index);
     [DllImport("user32.dll",EntryPoint="SetWindowLongPtrW")]private static extern IntPtr SetStyle(IntPtr handle,int index,IntPtr value);
     [DllImport("user32.dll")]private static extern bool SetWindowPos(IntPtr handle,IntPtr after,int x,int y,int w,int h,uint flags);
@@ -40,7 +36,7 @@ internal sealed class HudWindow : Window
         return IntPtr.Zero;
     }
     private void QueueGeometryRefresh(){if(geometryPending||closed)return;geometryPending=true;Dispatcher.BeginInvoke(()=>{geometryPending=false;if(closed)return;RefreshWorkArea();Anchor();});}
-    private void Anchor(){IntPtr handle=new WindowInteropHelper(this).Handle;if(handle==IntPtr.Zero||closed||cachedArea.IsEmpty)return;var dpi=VisualTreeHelper.GetDpi(this);int w=(int)(Width*dpi.DpiScaleX),h=(int)(Height*dpi.DpiScaleY),pad=16;var area=cachedArea;int x=corner.EndsWith("Right",StringComparison.Ordinal)?area.Right-w-pad:area.Left+pad,y=corner.StartsWith("Bottom",StringComparison.Ordinal)?area.Bottom-h-pad:area.Top+pad;var next=(x,y,w,h,IsVisible);if(placement==next)return;if(SetWindowPos(handle,new IntPtr(-1),x,y,w,h,0x10|(IsVisible?0x40u:0u))){placement=next;PlacementUpdates++;}}
+    private void Anchor(){IntPtr handle=new WindowInteropHelper(this).Handle;if(handle==IntPtr.Zero||closed||cachedArea.IsEmpty)return;var dpi=VisualTreeHelper.GetDpi(this);int w=(int)(Width*dpi.DpiScaleX),h=(int)(Height*dpi.DpiScaleY),pad=16;var area=cachedArea;int x=corner.EndsWith("Right",StringComparison.Ordinal)?area.Right-w-pad:area.Left+pad,y=corner.StartsWith("Bottom",StringComparison.Ordinal)?area.Bottom-h-pad:area.Top+pad;var next=(x,y,w,h,IsVisible);if(placement==next)return;if(SetWindowPos(handle,new IntPtr(-1),x,y,w,h,0x10|(IsVisible?0x40u:0u)))placement=next;}
     internal void Update(bool enabled,string position,bool active,bool microphone,string? display=null)
     {
         if(closed)return;
@@ -50,11 +46,9 @@ internal sealed class HudWindow : Window
         bool displayChanged=displayName!=display;
         if(displayChanged){displayName=display;RefreshWorkArea();}
         if(corner!=position||displayChanged){corner=position;if(IsVisible)Anchor();}
-        bool changed=false;
-        if(lastReplay!=active){lastReplay=active;replay.Stroke=active?ThemePalette.Accent:ThemePalette.Muted;changed=true;}
-        if(lastMic!=microphone){lastMic=microphone;mic.Stroke=microphone?ThemePalette.Accent:ThemePalette.Muted;changed=true;}
-        if(enabled&&!IsVisible){Show();Anchor();changed=true;}
-        else if(!enabled&&IsVisible){Hide();changed=true;}
-        if(changed)VisualUpdates++;
+        if(lastReplay!=active){lastReplay=active;replay.Stroke=active?ThemePalette.AccentText:ThemePalette.Muted;}
+        if(lastMic!=microphone){lastMic=microphone;mic.Stroke=microphone?ThemePalette.AccentText:ThemePalette.Muted;}
+        if(enabled&&!IsVisible){Show();Anchor();}
+        else if(!enabled&&IsVisible){Hide();}
     }
 }

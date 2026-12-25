@@ -1,7 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-namespace Rewind;
+namespace Flick;
 internal sealed class CompressionPrompt : Border
 {
     private readonly CancellationTokenSource cancellation=new();private bool busy,closed;

@@ -2,7 +2,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 
-namespace Rewind;
+namespace Flick;
 
 internal sealed class VideoCropOverlay : FrameworkElement
 {

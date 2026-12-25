@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 
-namespace Rewind;
+namespace Flick;
 
 internal sealed record CaptureSettings(string Profile, int Seconds, bool Desktop, bool Mic, string? InputId, string? DisplayId, string CaptureApi="Native Desktop",string Codec="h264",IReadOnlyList<AudioSourceSetting>? AudioSources=null,int FrameRate=60);
 internal sealed class ReplayEngine : IDisposable
@@ -12,6 +12,12 @@ internal sealed class ReplayEngine : IDisposable
     private TaskCompletionSource? firstWgcFragment;
     private long restartAfterTicks;
     internal DateTime RestartAfterUtc=>new(Interlocked.Read(ref restartAfterTicks),DateTimeKind.Utc);
+    private CaptureHealth? health;
+    private CaptureHealthReader? healthReader;
+    private int startFailures;
+    private const int FailuresBeforeEncoderProbe=3;
+    internal void RetryNow()=>Interlocked.Exchange(ref restartAfterTicks,0);
+    internal bool Reconnecting=>healthReader?.Read()?.ReconnectingSince is >0;
     private AudioReplay? audio;
     private readonly Stopwatch sessionClock=new();
     private double videoEpoch=-1;
@@ -29,7 +35,6 @@ internal sealed class ReplayEngine : IDisposable
     private readonly HashSet<string> previewRequests=new();
     private Mp4ReplayBuffer? buffer;
     private readonly SemaphoreSlim saveGate = new(1,1);
-    private CancellationTokenSource? fullCheck;
     private CaptureSettings? settings;
     public bool Active { get; private set; }
     internal string? ActiveDisplayName { get; private set; }
@@ -46,11 +51,8 @@ internal sealed class ReplayEngine : IDisposable
     public string Status { get; private set; } = "Primary monitor replay is paused.";
     public (double Seconds,long Bytes) Statistics => buffer?.Statistics ?? (0,0);
     internal CaptureSettings? CurrentSettings=>settings;
-    internal ReplayMemoryPlan? CurrentMemoryPlan {get;private set;}
     internal string ActiveBackendLabel=>settings?.CaptureApi==WgcCapture.Beta?WgcCapture.Beta:"DXGI Desktop Duplication";
-    internal long EncodedBytes=>buffer?.Length??0;
     internal bool IsSaving=>saveGate.CurrentCount==0;
-    internal bool PlaybackActive {get;set;}
     internal static string MetadataPath(string clip)
     {
         string directory=Path.Combine(DataFolder,"clip-metadata");Directory.CreateDirectory(directory);
@@ -65,15 +67,15 @@ internal sealed class ReplayEngine : IDisposable
         SecurityBootstrap.Verify(path);return path;
     }
     internal static void RequireVideoTools(){
-        foreach(string name in new[]{"ffmpeg","ffprobe","rewind-desktop-capture"})_=Tool(name);
-        string bridge=Path.Combine(AppContext.BaseDirectory,"tools","rewind_desktop_bridge.dll");
+        foreach(string name in new[]{"ffmpeg","ffprobe","flick-desktop-capture"})_=Tool(name);
+        string bridge=Path.Combine(AppContext.BaseDirectory,"tools","flick_desktop_bridge.dll");
         if(!File.Exists(bridge))throw new FileNotFoundException("The capture bridge is missing. Extract the entire release ZIP, including tools.",bridge);
         SecurityBootstrap.Verify(bridge);
     }
     private void Report(string message)
     {
         Status=message;
-        try { Directory.CreateDirectory(DataFolder); File.AppendAllText(Path.Combine(DataFolder,"rewind.log"),$"{DateTimeOffset.Now:O} {message}{Environment.NewLine}"); } catch(IOException){} catch(UnauthorizedAccessException){}
+        PrivateLog.Write("flick.log",message);
         Changed?.Invoke(message);
     }
     public void Start(CaptureSettings chosen)
@@ -85,9 +87,6 @@ internal sealed class ReplayEngine : IDisposable
     {
         if(Active || nativeWorker is not null)throw new InvalidOperationException("Replay is already running.");
         RequireVideoTools();
-        var memory=MemoryPolicy.Plan(chosen.Seconds,chosen.Profile,MemoryPolicy.Available());
-        if(memory.Seconds==0)throw new InvalidOperationException("Not enough available RAM for this replay quality. Close other apps or choose a lower quality profile.");
-        chosen=chosen with{Seconds=memory.Seconds};
         var display=DxgiDisplays.Resolve(chosen.DisplayId is null or "primary"?null:chosen.DisplayId);
         var plan=QualityProfiles.Plan(chosen.Profile,chosen.FrameRate,display.Width,display.Height);Plan=plan;
         var encoder=EncoderCatalog.Detect(chosen.Codec,display);EncoderName=encoder.Name;
@@ -96,11 +95,11 @@ internal sealed class ReplayEngine : IDisposable
         if(wgc)SecurityBootstrap.Verify(Path.Combine(AppContext.BaseDirectory,"tools",WgcCapture.Bridge));
         var firstFragment=wgc?new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously):null;
         firstWgcFragment=firstFragment;
-        settings=chosen;CurrentMemoryPlan=memory;buffer?.Dispose();buffer=new Mp4ReplayBuffer(memory.VideoBytes){HistorySeconds=chosen.Seconds};
+        settings=chosen;buffer?.Dispose();buffer=new Mp4ReplayBuffer{HistorySeconds=chosen.Seconds};
         sessionClock.Restart();videoEpoch=-1;
         audio=new AudioReplay(sessionClock,chosen.Seconds);audio.StateChanged+=()=>AudioChanged?.Invoke();
         try{audio.Configure(chosen.Desktop,chosen.Mic,chosen.InputId,chosen.AudioSources??Array.Empty<AudioSourceSetting>());}catch(Exception e){Report("Audio unavailable: "+e.Message);}
-        buffer.Updated+=()=>{if(videoEpoch<0 && buffer.Statistics.Seconds>0){var snap=buffer.TakeSnapshot(1);videoEpoch=sessionClock.Elapsed.TotalSeconds-snap.Origin-snap.Seconds;firstFragment?.TrySetResult();}};
+        buffer.Updated+=()=>{if(videoEpoch<0 && buffer.Statistics.Seconds>0){using var snap=buffer.TakeSnapshot(1);videoEpoch=sessionClock.Elapsed.TotalSeconds-snap.Origin-snap.Seconds;firstFragment?.TrySetResult();}};
         var launch=new ProcessStartInfo(workerPath){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         launch.Environment[DesktopCapture.DisplayEnvironment]=display.DeviceName;
         string[] captureArguments=wgc?WgcCapture.Arguments(plan,encoder):DesktopCapture.Arguments(width:plan.SourceWidth,height:plan.SourceHeight,spinUs:0,postFilter:QualityProfiles.Filter(plan,encoder),fps:plan.Fps,adapterIndex:display.AdapterIndex);
@@ -111,6 +110,10 @@ internal sealed class ReplayEngine : IDisposable
             nativeWorker=Process.Start(launch)??throw new IOException("Could not start desktop capture.");
             ActiveDisplayName=display.DeviceName;
             var worker=nativeWorker;var ring=buffer;
+            var launched=Stopwatch.StartNew();
+            var monitor=health=new CaptureHealth();
+            var reader=healthReader=new CaptureHealthReader(worker.Id);
+            _=Task.Run(()=>WatchWorkerAsync(worker,ring,monitor,reader));
             nativePump=worker.StandardOutput.BaseStream.CopyToAsync(ring);
             Active=!wgc;
             nativeErrors=Task.Run(async()=>{
@@ -120,12 +123,35 @@ internal sealed class ReplayEngine : IDisposable
                 }
                 await worker.WaitForExitAsync();
                 int exitCode=worker.ExitCode;
-                if(exitCode!=0){Interlocked.Exchange(ref restartAfterTicks,DateTime.UtcNow.AddSeconds(2).Ticks);EncoderCatalog.Reset();}
+                // Ignore a hung worker that finally exits after it was replaced.
+                if(!ReferenceEquals(nativeWorker,worker))return;
+                if(exitCode!=0){
+                    startFailures=ring.Length>0&&launched.Elapsed>TimeSpan.FromSeconds(30)?0:startFailures+1;
+                    Interlocked.Exchange(ref restartAfterTicks,DateTime.UtcNow.Add(CaptureHealth.RestartDelay(startFailures)).Ticks);
+                    // Testing encoders again costs CPU and GPU time, so do it only when starts keep failing.
+                    if(startFailures>0&&startFailures%FailuresBeforeEncoderProbe==0)EncoderCatalog.Reset();
+                }
                 Active=false;
                 Report(exitCode==0?"Replay stopped.":"Capture interrupted; waiting to rebuild replay.");
             });
             Report(wgc?"Starting Windows Graphics Capture (Beta)…":"Replay is buffering.");
         }catch{nativeWorker?.Dispose();nativeWorker=null;audio.Dispose();audio=null;throw;}
+    }
+    private async Task WatchWorkerAsync(Process worker,Mp4ReplayBuffer ring,CaptureHealth monitor,CaptureHealthReader reader)
+    {
+        using var timer=new PeriodicTimer(TimeSpan.FromSeconds(1));
+        while(await timer.WaitForNextTickAsync()&&ReferenceEquals(nativeWorker,worker)&&!lifetime.IsCancellationRequested)
+        {
+            try{if(worker.HasExited)return;}catch(InvalidOperationException){return;}
+            monitor.Observe(reader.Read(),ring.Length,ring.LatestTime);
+            if(monitor.Problem is not {} problem)continue;
+            PrivateLog.Write("capture.log","Restarting capture: "+problem);
+            Active=false;
+            Report("Capture restarted because "+problem+".");
+            try{worker.Kill(true);}
+            catch(Exception e) when(e is InvalidOperationException or System.ComponentModel.Win32Exception){PrivateLog.Write("capture.log",e.Message);}
+            return;
+        }
     }
     internal async Task WaitForWgcReadyAsync()
     {
@@ -164,14 +190,20 @@ internal sealed class ReplayEngine : IDisposable
                     await worker.WaitForExitAsync(deadline.Token);
                 }
             }catch(OperationCanceledException){
-                if(!worker.HasExited){worker.Kill(true);await worker.WaitForExitAsync();}
+                if(!worker.HasExited)worker.Kill(true);
                 Report("Capture required a forced stop.");
             }finally{
-                try{await Task.WhenAll(nativePump??Task.CompletedTask,nativeErrors??Task.CompletedTask);}
+                var streams=Task.WhenAll(nativePump??Task.CompletedTask,nativeErrors??Task.CompletedTask);
+                // A graphics driver can hold a killed process open. Leave it behind instead of blocking replay.
+                bool ended=false;
+                try{await streams.WaitAsync(TimeSpan.FromSeconds(10));ended=true;}
+                catch(TimeoutException){PrivateLog.Write("capture.log","A stopped recorder has not closed yet; continuing without it.");}
+                catch(Exception e) when(e is IOException or InvalidDataException or NotSupportedException){ended=true;PrivateLog.Write("capture.log","Recorder output: "+e.Message);}
                 finally{
-                    nativeWorker=null;firstWgcFragment=null;worker.Dispose();
+                    nativeWorker=null;firstWgcFragment=null;if(ended)worker.Dispose();
+                    healthReader?.Dispose();healthReader=null;health=null;
                     audio?.Dispose();audio=null;
-                    buffer?.Dispose();buffer=null;CurrentMemoryPlan=null;
+                    buffer?.Dispose();buffer=null;
                     Active=false;AudioChanged?.Invoke();Changed?.Invoke("Replay paused");
                 }
             }
@@ -196,7 +228,8 @@ internal sealed class ReplayEngine : IDisposable
             if(!Active)throw new InvalidOperationException("Resume replay before saving a clip.");
             if(settings is not null)seconds=Math.Min(seconds,settings.Seconds);
             var source=buffer??throw new InvalidOperationException("Replay has not started.");
-            var snapshot=source.TakeSnapshot(seconds);
+            if(CaptureHealth.StaleReason(healthReader?.Read(),health?.Suspect==true,CaptureHealth.Now,seconds) is {} stale)throw new InvalidOperationException(stale);
+            using var snapshot=source.TakeSnapshot(seconds);
             double exportSeconds=Math.Min(snapshot.Seconds,Math.Clamp(seconds,1,300));
             string saveFolder=SaveFolder;Directory.CreateDirectory(saveFolder);
             string id=DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss")+"_"+Guid.NewGuid().ToString("N")[..6];
@@ -209,6 +242,7 @@ internal sealed class ReplayEngine : IDisposable
             Report("Saving replay in background…");
             TimeSpan prepared=timing.Elapsed;
             await source.WriteSnapshotAsync(snapshot,raw);
+            snapshot.Dispose(); // Free the footage now instead of holding it through the rest of the save.
             TimeSpan recoveryWritten=timing.Elapsed;
             var mux=new List<string>{"-hide_banner","-loglevel","error","-nostdin","-i",raw};
             var audioFiles=new List<AudioReplay.AudioTrackFile>();
@@ -239,7 +273,7 @@ internal sealed class ReplayEngine : IDisposable
         }
         catch(Exception e)
         {
-            Report("Save failed: "+e.Message+". Any recovery/saving files are retained in Videos/FLICK.");
+            Report("Save failed: "+e.Message+(raw is null?"":" Any recovery/saving files are retained in Videos/FLICK."));
             throw;
         }
         finally{saveGate.Release();}
@@ -258,9 +292,11 @@ internal sealed class ReplayEngine : IDisposable
         try{
             fileLease=await ClipFiles.AcquireAsync(path);
             if(!File.Exists(path))return;
-            await RunToolAsync("ffmpeg",["-hide_banner","-v","error","-xerror","-nostdin","-threads","2","-i",path,"-map","0:v?","-map","0:a?","-f","null","-"],TimeSpan.FromMinutes(15));
+            // This runs while the user is back in the game. Decoding every keyframe and all audio
+            // finds unreadable files for a fraction of the CPU time of decoding every frame.
+            await RunToolAsync("ffmpeg",["-hide_banner","-v","error","-xerror","-nostdin","-skip_frame:v","nokey","-threads","2","-i",path,"-map","0:v?","-map","0:a?","-f","null","-"],TimeSpan.FromMinutes(15));
             
-            var metadata=File.Exists(MetadataPath(path))?System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(MetadataPath(path)))!:new System.Text.Json.Nodes.JsonObject();metadata["FullDecode"]="Passed";
+            var metadata=File.Exists(MetadataPath(path))?System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(MetadataPath(path)))!:new System.Text.Json.Nodes.JsonObject();metadata["FullDecode"]="Keyframes and audio passed";
             // A clean decode does not establish smooth capture. Inspect packet timing
             // off the recording/UI threads; gaps are diagnostic, never corruption.
             try{
@@ -300,27 +336,6 @@ internal sealed class ReplayEngine : IDisposable
         lock(previewRequests){if(!previewRequests.Add(path))return;}
         _=Task.Run(async()=>{try{await EnsurePreviewAsync(path);await catalog.RefreshAsync();}finally{lock(previewRequests)previewRequests.Remove(path);}});
     }
-    public async Task CheckFileAsync(string path)
-    {
-        if(Active)throw new InvalidOperationException("Stop replay before a full-file check to keep decoding out of gameplay.");
-        if(fullCheck is not null)throw new InvalidOperationException("A full check is already running.");
-        var cancellation=new CancellationTokenSource();fullCheck=cancellation;
-        try
-        {
-            Report("Checking every decoded frame/audio packet…");
-            await RunToolAsync("ffmpeg",["-hide_banner","-v","error","-xerror","-nostdin","-threads","2","-i",path,"-map","0:v?","-map","0:a?","-f","null","-"],TimeSpan.FromMinutes(15),cancellation.Token);
-            string destination=MetadataPath(path);
-            string sidecar=File.Exists(destination)?destination:path+".json";
-            if(File.Exists(sidecar))
-            {
-                var data=System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(sidecar))!;
-                data["FullDecode"]="Passed";await File.WriteAllTextAsync(destination,data.ToJsonString(new JsonSerializerOptions{WriteIndented=true}));
-            }
-            Report("Full decoding passed. This checks readability, not missing events or visual capture quality.");
-        }
-        catch(OperationCanceledException){Report("Full-file check deferred because replay restarted.");throw;}
-        finally{fullCheck=null;cancellation.Dispose();}
-    }
     public async Task FinishPendingSaveAsync()
     {
         if(!await saveGate.WaitAsync(TimeSpan.FromSeconds(120)))throw new TimeoutException("A pending save did not finish before exit.");
@@ -351,6 +366,6 @@ internal sealed class ReplayEngine : IDisposable
         if(process.ExitCode!=0)throw new IOException(string.IsNullOrWhiteSpace(error)?$"{tool} exited with code {process.ExitCode}":error[..Math.Min(error.Length,1800)]);
         return output;
     }
-    public void Dispose(){lifetime.Cancel();catalog.Changed-=NotifyClipsChanged;fullCheck?.Cancel();if(nativeWorker is not null){SignalCaptureStop(nativeWorker);nativeWorker.Dispose();}audio?.Dispose();
+    public void Dispose(){lifetime.Cancel();catalog.Changed-=NotifyClipsChanged;if(nativeWorker is not null){SignalCaptureStop(nativeWorker);nativeWorker.Dispose();}healthReader?.Dispose();audio?.Dispose();
 buffer?.Dispose();}
 }

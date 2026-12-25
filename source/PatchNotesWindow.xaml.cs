@@ -1,7 +1,7 @@
 using System.Windows;
 using System.Windows.Input;
 
-namespace Rewind;
+namespace Flick;
 
 internal partial class PatchNotesWindow : Window
 {

@@ -4,7 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Shell;
 
-namespace Rewind;
+namespace Flick;
 
 internal sealed class AudioSourceSelector : Window
 {
@@ -85,7 +85,7 @@ internal sealed class AudioSourceSelector : Window
         var choice=new Button
         {
             Visibility=canChoose?Visibility.Visible:Visibility.Collapsed,
-            Foreground=ThemePalette.Foreground,Background=ThemePalette.Surface,
+            Foreground=ThemePalette.Foreground,Background=ThemePalette.Secondary,
             FontSize=11,Margin=new Thickness(8,0,0,0),Padding=new Thickness(8,4,8,4),
             MinWidth=126,VerticalAlignment=VerticalAlignment.Center
         };

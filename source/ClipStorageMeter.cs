@@ -3,7 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 
-namespace Rewind;
+namespace Flick;
 
 internal sealed class ClipStorageMeter : StackPanel
 {

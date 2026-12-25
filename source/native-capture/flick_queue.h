@@ -2,26 +2,26 @@
  * Bounded single-producer/single-consumer latest-frame handoff.
  * Generation and state share one atomic word to avoid ABA on recycled slots.
  */
-#ifndef REWIND_QUEUE_H
-#define REWIND_QUEUE_H
+#ifndef FLICK_QUEUE_H
+#define FLICK_QUEUE_H
 #include <stdatomic.h>
 #include <stdint.h>
 #include <limits.h>
 #define RWQ_CAPACITY 8
 enum { RWQ_FREE, RWQ_WRITING, RWQ_READY, RWQ_READING };
-typedef struct RewindQueue {
+typedef struct FlickQueue {
     atomic_uint_least64_t tag[RWQ_CAPACITY];
     uint64_t next_sequence; /* producer only */
     uint64_t last_sequence; /* consumer only */
-} RewindQueue;
-static inline void rwq_init(RewindQueue *q)
+} FlickQueue;
+static inline void rwq_init(FlickQueue *q)
 {
     int i;
     for (i = 0; i < RWQ_CAPACITY; i++) atomic_init(&q->tag[i], RWQ_FREE);
     q->next_sequence = q->last_sequence = 0;
 }
-static inline int rwq_lock_free(RewindQueue *q) { return atomic_is_lock_free(&q->tag[0]); }
-static inline int rwq_write_claim(RewindQueue *q, unsigned excluded, uint64_t *previous)
+static inline int rwq_lock_free(FlickQueue *q) { return atomic_is_lock_free(&q->tag[0]); }
+static inline int rwq_write_claim(FlickQueue *q, unsigned excluded, uint64_t *previous)
 {
     int attempt, i, chosen;
     uint64_t best, tag, expected;
@@ -42,11 +42,11 @@ static inline int rwq_write_claim(RewindQueue *q, unsigned excluded, uint64_t *p
     }
     return -1;
 }
-static inline void rwq_write_cancel(RewindQueue *q, int i, uint64_t previous)
+static inline void rwq_write_cancel(FlickQueue *q, int i, uint64_t previous)
 { atomic_store_explicit(&q->tag[i], previous, memory_order_release); }
-static inline void rwq_publish(RewindQueue *q, int i)
+static inline void rwq_publish(FlickQueue *q, int i)
 { atomic_store_explicit(&q->tag[i], (++q->next_sequence << 2) | RWQ_READY, memory_order_release); }
-static inline int rwq_read_claim(RewindQueue *q, uint64_t *claimed, uint64_t *discarded)
+static inline int rwq_read_claim(FlickQueue *q, uint64_t *claimed, uint64_t *discarded)
 {
     int attempt, i, chosen;
     uint64_t newest, tag, expected;
@@ -71,6 +71,6 @@ static inline int rwq_read_claim(RewindQueue *q, uint64_t *claimed, uint64_t *di
     }
     return -1;
 }
-static inline void rwq_read_release(RewindQueue *q, int i, uint64_t claimed)
+static inline void rwq_read_release(FlickQueue *q, int i, uint64_t claimed)
 { atomic_store_explicit(&q->tag[i], (claimed & ~UINT64_C(3)) | RWQ_FREE, memory_order_release); }
 #endif

@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstdio>
 #include "bridge_api.h"
+#include "../native-capture/flick_health.h"
 using Microsoft::WRL::ComPtr;
 static void checked(HRESULT hr,const char* op){if(FAILED(hr)){char message[512];snprintf(message,sizeof(message),"%s: HRESULT 0x%08lx",op,(unsigned long)hr);throw std::runtime_error(message);}}
 #define check(op) checked((op),#op)
@@ -25,7 +26,7 @@ struct Bridge {
     ComPtr<ID3D11Fence> fence;
     ComPtr<IDXGIAdapter> adapter;
     ComPtr<IDXGIOutputDuplication> duplication;
-    HANDLE ready=CreateEventW(nullptr,FALSE,FALSE,nullptr),stopped=nullptr,completion=CreateEventW(nullptr,FALSE,FALSE,nullptr),timer=nullptr,worker=nullptr,reset=nullptr,fault=nullptr;
+    HANDLE ready=CreateEventW(nullptr,FALSE,FALSE,nullptr),stopped=nullptr,completion=CreateEventW(nullptr,FALSE,FALSE,nullptr),timer=nullptr,worker=nullptr,reset=nullptr,fault=nullptr,jump=nullptr,idle_gap=nullptr;
     std::atomic<bool> stopping{false},closed{false},error{false};
     uint64_t fence_wait=0,sequence=0;
     unsigned width=0,height=0,fps=0,opened=0,immediate_context=0;
@@ -37,7 +38,8 @@ struct Bridge {
     std::array<unsigned,8> cleared_generation{};
     uint64_t accumulated_batches=0,coalesced_updates=0,max_accumulated=0;
     int64_t previous_present_qpc=0;
-    ~Bridge(){shutdown();for(HANDLE h:{ready,stopped,completion,timer,reset,fault})if(h)CloseHandle(h);}
+    FlickHealth health;
+    ~Bridge(){shutdown();for(HANDLE h:{ready,stopped,completion,timer,reset,fault,jump,idle_gap})if(h)CloseHandle(h);}
     int64_t now() const {LARGE_INTEGER value;QueryPerformanceCounter(&value);return value.QuadPart;}
     int64_t units(int64_t qpc) const{return(qpc/frequency.QuadPart)*10000000+(qpc%frequency.QuadPart)*10000000/frequency.QuadPart;}
     bool wait_for(int64_t deadline){
@@ -71,38 +73,64 @@ struct Bridge {
             return S_OK;
         }
     }
+    // Errors Windows reports while a game changes display mode, or the PC is locked.
+    static bool temporary(HRESULT hr){
+        switch(hr){
+        case E_ACCESSDENIED: case DXGI_ERROR_ACCESS_DENIED: case DXGI_ERROR_ACCESS_LOST:
+        case DXGI_ERROR_NOT_CURRENTLY_AVAILABLE: case DXGI_ERROR_UNSUPPORTED: case DXGI_ERROR_NOT_FOUND:
+        case DXGI_ERROR_MODE_CHANGE_IN_PROGRESS: case DXGI_ERROR_SESSION_DISCONNECTED: case DXGI_ERROR_INVALID_CALL:return true;
+        default:return false;
+        }
+    }
     void shutdown(){if(stopping.exchange(true))return;SetEvent(stopped);SetEvent(ready);if(worker){WaitForSingleObject(worker,INFINITE);CloseHandle(worker);worker=nullptr;}}
     void run() noexcept {
         int claimed=-1;bool held=false;[[maybe_unused]] int64_t acquired=0;int64_t next=now();const int64_t interval=frequency.QuadPart/fps;
+        // Set while disconnected. Cleared only by a new frame, because Windows can hand
+        // back a connection that is lost again on its first use.
+        int64_t lost_at=0;unsigned attempts=0;
+        auto reconnect=[&](HRESULT reason){
+            duplication.Reset();
+            if(!lost_at){lost_at=now();attempts=0;++recoveries;health.reconnecting(true);fprintf(stderr,"Display capture lost (0x%08lx); reconnecting.\n",(unsigned long)reason);}
+            // Retry quickly for a mode switch, then once a second (a locked PC can take hours).
+            next=now()+frequency.QuadPart/(attempts++<20?4:1);
+        };
         // QPC starts before Acquire; the reported hold duration is a conservative upper bound.
         auto release=[&](){if(!held)return;HRESULT hr=duplication->ReleaseFrame();held=false;++releases;
-#ifndef REWIND_RELEASE_QUIET
+#ifndef FLICK_RELEASE_QUIET
             max_hold_us=std::max<uint64_t>(max_hold_us,(uint64_t)((now()-acquired)*1000000/frequency.QuadPart));
 #endif
             if(FAILED(hr)&&hr!=DXGI_ERROR_ACCESS_LOST)check(hr);};
         try{
             while(!stopping&&WaitForSingleObject(stopped,0)!=WAIT_OBJECT_0){
                 if(!wait_for(next))break;
+                health.beat();
                 if(!duplication){
-                    HRESULT retry=duplicate();if(retry==E_ACCESSDENIED||retry==DXGI_ERROR_ACCESS_DENIED||retry==DXGI_ERROR_NOT_CURRENTLY_AVAILABLE||retry==DXGI_ERROR_UNSUPPORTED){if(!wait_for(now()+frequency.QuadPart/4))break;continue;}check(retry);++resized;
+                    HRESULT retry=duplicate();
+                    // An unplugged display does not come back by itself; let FLICK choose again.
+                    if(retry==DXGI_ERROR_NOT_FOUND&&lost_at&&now()-lost_at>8*frequency.QuadPart)check(retry);
+                    if(temporary(retry)){reconnect(retry);continue;}
+                    check(retry);++resized;
+                    // Smaller modes are centered. A larger one needs a new worker or it would be cropped.
+                    if(source_desc.Width>width||source_desc.Height>height)throw std::runtime_error("Display resolution increased");
                 }
                 // Reserve a writable backend texture and prepare padding before owning a DXGI frame.
                 for(unsigned i=0;i<slots.size();++i){int expected=Free;if(slots[i].state.compare_exchange_strong(expected,Writing,std::memory_order_acquire)){claimed=(int)i;break;}}
-                if(claimed<0){++busy;if(!wait_for(now()+frequency.QuadPart/1000))break;continue;}
+                if(claimed<0){++busy;health.busy(true);if(!wait_for(now()+frequency.QuadPart/1000))break;continue;}
+                health.busy(false);
                 auto& slot=slots[claimed];
                 if(needs_clear&&cleared_generation[claimed]!=generation){const float black[4]={0,0,0,1};context->ClearRenderTargetView(slot.view.Get(),black);cleared_generation[claimed]=generation;++clears;}
                 DXGI_OUTDUPL_FRAME_INFO info{};ComPtr<IDXGIResource> resource;ComPtr<ID3D11Texture2D> texture;
                 // Bounded kernel wait: wake as soon as a frame arrives, without zero-timeout retries.
-#ifndef REWIND_RELEASE_QUIET
+#ifndef FLICK_RELEASE_QUIET
                 acquired=now();
 #endif
                 HRESULT hr=duplication->AcquireNextFrame(5,&info,resource.GetAddressOf());
-                if(hr==DXGI_ERROR_WAIT_TIMEOUT){slot.state.store(Free,std::memory_order_release);claimed=-1;++timeouts;SwitchToThread();if(!wait_for(now()+frequency.QuadPart/1000))break;continue;}
-                if(hr==DXGI_ERROR_ACCESS_LOST||hr==DXGI_ERROR_DEVICE_REMOVED||hr==DXGI_ERROR_DEVICE_RESET){slot.state.store(Free,std::memory_order_release);claimed=-1;
-#ifndef REWIND_RELEASE_QUIET
-                    fprintf(stderr,"rewind_recovery_requested=0x%08lx\n",(unsigned long)hr);
+#ifdef FLICK_FAULT_TEST
+                if(SUCCEEDED(hr)&&fault&&WaitForSingleObject(fault,0)==WAIT_OBJECT_0){resource.Reset();duplication->ReleaseFrame();hr=DXGI_ERROR_ACCESS_LOST;}
 #endif
-                    error=true;++recoveries;break;}
+                if(hr==DXGI_ERROR_WAIT_TIMEOUT){slot.state.store(Free,std::memory_order_release);claimed=-1;++timeouts;SwitchToThread();if(!wait_for(now()+frequency.QuadPart/1000))break;continue;}
+                // Keep the encoder and replay history alive while Windows switches display mode.
+                if(hr==DXGI_ERROR_ACCESS_LOST||hr==DXGI_ERROR_INVALID_CALL){slot.state.store(Free,std::memory_order_release);claimed=-1;reconnect(hr);continue;}
                 check(hr);held=true;
                 if(info.ProtectedContentMaskedOut||!info.LastPresentTime.QuadPart||info.LastPresentTime.QuadPart<=previous_present_qpc){
                     release();++arrived;if(info.ProtectedContentMaskedOut)++protected_frames;else ++idle;slot.state.store(Free,std::memory_order_release);claimed=-1;if(!wait_for(now()+frequency.QuadPart/1000))break;continue;
@@ -116,13 +144,19 @@ struct Bridge {
                 // AccumulatedFrames are updates already coalesced into THIS surface, not queued textures.
                 if(info.AccumulatedFrames>1){++accumulated_batches;coalesced_updates+=info.AccumulatedFrames-1;}
                 max_accumulated=std::max<uint64_t>(max_accumulated,info.AccumulatedFrames);
+                if(lost_at){fprintf(stderr,"Display capture reconnected after %lld ms.\n",(long long)((now()-lost_at)*1000/frequency.QuadPart));lost_at=0;health.reconnecting(false);}
                 slot.sequence=++sequence;slot.qpc=units(info.LastPresentTime.QuadPart);
                 check(context->Signal(fence.Get(),sequence));++signals;context->Flush();++flushes;
-                previous_present_qpc=info.LastPresentTime.QuadPart;++copies;slot.state.store(Ready,std::memory_order_release);claimed=-1;SetEvent(ready);
+                previous_present_qpc=info.LastPresentTime.QuadPart;++copies;health.copied();
+#ifdef FLICK_FAULT_TEST
+                // Pretend 2200 seconds passed without a frame: Jump moves only the video clock, Idle also the health record.
+                {bool idle_test=WaitForSingleObject(idle_gap,0)==WAIT_OBJECT_0;if(idle_test||WaitForSingleObject(jump,0)==WAIT_OBJECT_0)slot.qpc+=22000000000LL;if(idle_test)health.skew(2200000);}
+#endif
+                slot.state.store(Ready,std::memory_order_release);claimed=-1;SetEvent(ready);
                 int64_t current=now();next+=((std::max(current,next)-next)/interval+1)*interval;
             }
         }catch(const std::exception& e){
-            try{release();}catch(...){}fprintf(stderr,"rewind desktop acquisition failed: %s\n",e.what());++errors;error=true;
+            try{release();}catch(...){}fprintf(stderr,"flick desktop acquisition failed: %s\n",e.what());++errors;error=true;
         }
         if(claimed>=0)slots[claimed].state.store(Free,std::memory_order_release);
         duplication.Reset();SetEvent(ready);
@@ -134,9 +168,14 @@ extern "C" __declspec(dllexport) int WINAPI RwDesktopBridgeStart(ID3D11Device* o
     *output=nullptr;
     try{
         auto b=std::make_shared<Bridge>();b->width=width;b->height=height;b->fps=fps;if(!QueryPerformanceFrequency(&b->frequency))throw std::runtime_error("QPC unavailable");
-        wchar_t name[96];swprintf(name,96,L"Local\\REWIND.DesktopStop.%lu",GetCurrentProcessId());b->stopped=CreateEventW(nullptr,TRUE,FALSE,name);
+        wchar_t name[96];swprintf(name,96,L"Local\\FLICK.DesktopStop.%lu",GetCurrentProcessId());b->stopped=CreateEventW(nullptr,TRUE,FALSE,name);
         b->timer=CreateWaitableTimerExW(nullptr,nullptr,0x2,TIMER_ALL_ACCESS);if(!b->timer)b->timer=CreateWaitableTimerW(nullptr,FALSE,nullptr);
         if(!b->ready||!b->stopped||!b->completion||!b->timer)throw std::runtime_error("Capture event creation failed");
+#ifdef FLICK_FAULT_TEST
+        swprintf(name,96,L"Local\\FLICK.DesktopFault.%lu",GetCurrentProcessId());b->fault=CreateEventW(nullptr,TRUE,FALSE,name);
+        swprintf(name,96,L"Local\\FLICK.DesktopJump.%lu",GetCurrentProcessId());b->jump=CreateEventW(nullptr,TRUE,FALSE,name);
+        swprintf(name,96,L"Local\\FLICK.DesktopIdle.%lu",GetCurrentProcessId());b->idle_gap=CreateEventW(nullptr,TRUE,FALSE,name);
+#endif
         ComPtr<IDXGIDevice> dxgi;check(owner->QueryInterface(IID_PPV_ARGS(dxgi.GetAddressOf())));check(dxgi->GetAdapter(b->adapter.GetAddressOf()));
         ComPtr<ID3D11DeviceContext> context;check(D3D11CreateDevice(b->adapter.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,b->device.GetAddressOf(),nullptr,context.GetAddressOf()));
         b->immediate_context=context->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE;check(context.As(&b->context));
@@ -146,9 +185,9 @@ extern "C" __declspec(dllexport) int WINAPI RwDesktopBridgeStart(ID3D11Device* o
             ComPtr<IDXGIResource1> resource;check(textures[i]->QueryInterface(IID_PPV_ARGS(resource.GetAddressOf())));HANDLE handle=nullptr;check(resource->CreateSharedHandle(nullptr,DXGI_SHARED_RESOURCE_READ|DXGI_SHARED_RESOURCE_WRITE,nullptr,&handle));
             HRESULT opened=device1->OpenSharedResource1(handle,IID_PPV_ARGS(b->slots[i].texture.GetAddressOf()));CloseHandle(handle);check(opened);check(b->device->CreateRenderTargetView(b->slots[i].texture.Get(),nullptr,b->slots[i].view.GetAddressOf()));++b->opened;
         }
-        check(b->duplicate());b->worker=CreateThread(nullptr,0,[](void* opaque)->DWORD{static_cast<Bridge*>(opaque)->run();return 0;},b.get(),0,nullptr);if(!b->worker)throw std::runtime_error("Capture worker creation failed");
+        check(b->duplicate());b->health.open();b->worker=CreateThread(nullptr,0,[](void* opaque)->DWORD{static_cast<Bridge*>(opaque)->run();return 0;},b.get(),0,nullptr);if(!b->worker)throw std::runtime_error("Capture worker creation failed");
         *output=new RwDesktopBridge{b};return 0;
-    }catch(const std::exception& e){fprintf(stderr,"rewind desktop initialization failed: %s\n",e.what());return -1;}
+    }catch(const std::exception& e){fprintf(stderr,"flick desktop initialization failed: %s\n",e.what());return -1;}
 }
 extern "C" __declspec(dllexport) int WINAPI RwDesktopBridgeNext(RwDesktopBridge* wrapper,RwDesktopFrame* frame){
     if(!wrapper||!frame)return -1;

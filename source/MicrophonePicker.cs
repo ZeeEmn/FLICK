@@ -1,5 +1,5 @@
 using System.Windows.Controls;
-namespace Rewind;
+namespace Flick;
 internal sealed class MicrophonePicker : ComboBox
 {
     private sealed record Device(string? Id,string Name){public override string ToString()=>Name;}

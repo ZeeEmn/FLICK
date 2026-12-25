@@ -8,7 +8,7 @@ and is also available as a separate release asset and in the repository.
 ## Native media tools
 
 FFmpeg commit 946fcce07b6dcd0331c8cc609192aeff5e1924f8 supplies ffmpeg.exe,
-ffprobe.exe, rewind-desktop-capture.exe, flick-profile-capture.exe and the
+ffprobe.exe, flick-desktop-capture.exe, flick-profile-capture.exe and the
 separately named flick-transcoder.exe. These builds are GPL-2.0-or-later because
 libx264 is enabled. Their networking is disabled; only file/pipe protocols are
 enabled. Internal worker/bridge names are retained for compatibility.
@@ -39,10 +39,10 @@ GPU drivers are supplied by the user's system, not redistributed here.
   contributors. License and upstream source archive are included.
 - Inter 4.1: SIL Open Font License 1.1, Rasmus Andersson and contributors.
   Original fonts are embedded; the OFL license is included.
-- Microsoft .NET 10.0.14 and Windows Desktop Runtime are redistributed with the
+- Microsoft .NET 10.0.16 and Windows Desktop Runtime are redistributed with the
   self-contained app. Their license terms and notices are in licenses/dotnet.
-  Sources: https://github.com/dotnet/runtime/tree/v10.0.14 and
-  https://github.com/dotnet/wpf/tree/v10.0.14 .
+  Sources: https://github.com/dotnet/runtime/tree/v10.0.16 and
+  https://github.com/dotnet/wpf/tree/v10.0.16 .
 
 ## Building
 

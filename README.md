@@ -1,10 +1,10 @@
-# FLICK V1.3.1
+# FLICK V1.4
 
 **Save the moment. Keep playing.**
 
-### [Download FLICK for Windows (.msi)](https://github.com/ZeeEmn/FLICK/releases/download/v1.3.1/FLICK-V1.3.1-Setup.msi)
+### [Download FLICK for Windows (.msi)](https://github.com/ZeeEmn/FLICK/releases/download/v1.4.0/FLICK-V1.4-Setup.msi)
 
-[Portable ZIP](https://github.com/ZeeEmn/FLICK/releases/download/v1.3.1/FLICK-V1.3.1-Portable.zip) | [All release files](https://github.com/ZeeEmn/FLICK/releases/latest)
+[Portable ZIP](https://github.com/ZeeEmn/FLICK/releases/download/v1.4.0/FLICK-V1.4-Portable.zip) | [All release files](https://github.com/ZeeEmn/FLICK/releases/latest)
 
 FLICK is a free, open-source instant-replay recorder for Windows. It runs in the
 background, ready to save recent gameplay with a shortcut. Record locally, capture
@@ -46,9 +46,9 @@ Get the latest version from [GitHub Releases](https://github.com/ZeeEmn/FLICK/re
 
 | Download | How to use it |
 | --- | --- |
-| **FLICK-V1.3.1-Setup.msi** | Run the setup wizard. The required runtime is included. |
-| **FLICK-V1.3.1-Portable.zip** | Extract the entire folder and open FLICK.exe. Keep the included files together. |
-| **FLICK-V1.3.1-Source.zip** | Application source, dependency sources, and build instructions. |
+| **FLICK-V1.4-Setup.msi** | Run the setup wizard. The required runtime is included. |
+| **FLICK-V1.4-Portable.zip** | Extract the entire folder and open FLICK.exe. Keep the included files together. |
+| **FLICK-V1.4-Source.zip** | Application source, dependency sources, and build instructions. |
 
 The installer is unsigned, so Windows may display an unknown-publisher warning.
 For manual installs, exit any existing FLICK tray instance before running setup. From V1.2 onward, **Check for updates** can download and verify an available installer inside FLICK.
@@ -90,7 +90,7 @@ Choose **30 or 60 FPS**, then select a profile:
 | Very Low | 1280 x 720 | 6 Mbps |
 
 Pause replay before changing the clip length, then resume to start a new buffer.
-Available replay history depends on memory and profile settings.
+Replay history is kept in RAM, so longer clips and higher quality use more memory.
 
 ## Audio and editing
 

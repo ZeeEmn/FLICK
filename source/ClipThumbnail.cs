@@ -4,7 +4,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using Shape=System.Windows.Shapes;
-namespace Rewind;
+namespace Flick;
 internal sealed class ClipThumbnail : Border
 {
     private readonly Button play;

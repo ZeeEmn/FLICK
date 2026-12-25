@@ -2,7 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
-namespace Rewind;
+namespace Flick;
 internal sealed class LiveCommandCanvas : Grid
 {
     private readonly ReplayEngine engine;
@@ -59,11 +59,12 @@ internal sealed class LiveCommandCanvas : Grid
     }
     private void RefreshState()
     {
-        StatusUpdates++;status.Text=engine.Active?"● LIVE":"● IDLE";status.Foreground=engine.Active?ThemePalette.Accent:ThemePalette.Muted;
+        StatusUpdates++;status.Text=StateLabel(engine);status.Foreground=engine.Active?ThemePalette.AccentText:ThemePalette.Muted;
         encoder.Text=engine.EncoderName switch{"h264_nvenc"=>"NVIDIA NVENC · H.264","h264_amf"=>"AMD AMF · H.264","h264_qsv"=>"Intel Quick Sync · H.264","libx264"=>"Software H.264",_=>engine.EncoderName};
         var plan=engine.Plan;buffer.Text=plan is null?"Waiting for capture":$"{plan.Width} × {plan.Height} · {plan.Fps} FPS\n{plan.Bitrate/1_000_000} Mbps · RAM buffer "+(engine.Active?"active":"paused");
         UpdateMeters();if(engine.Active&&watching)timer.Start();else timer.Stop();
     }
+    internal static string StateLabel(ReplayEngine engine)=>!engine.Active?"● IDLE":engine.Reconnecting?"● RECONNECTING":"● LIVE";
     private void UpdateMeters()
     {
         var meters=engine.AudioMeters();string keys=string.Join("|",meters.Select(m=>m.Id));

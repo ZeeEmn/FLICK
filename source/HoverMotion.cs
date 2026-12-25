@@ -1,6 +1,6 @@
 using System.Windows;
 using System.Windows.Media.Animation;
-namespace Rewind;
+namespace Flick;
 // Finite clocks only; no timers or permanent render subscription for hover feedback.
 internal static class HoverMotion
 {

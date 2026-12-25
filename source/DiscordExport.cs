@@ -1,6 +1,6 @@
 using System.IO;
 using System.Globalization;
-namespace Rewind;
+namespace Flick;
 internal static class DiscordExport
 {
     private static readonly SemaphoreSlim Gate=new(1,1);

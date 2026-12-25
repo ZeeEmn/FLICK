@@ -2,7 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 
-namespace Rewind;
+namespace Flick;
 
 internal sealed class CaptureSettingsHover : Grid
 {

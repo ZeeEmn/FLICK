@@ -1,7 +1,6 @@
-using System.IO;
 using System.Runtime.InteropServices;
 
-namespace Rewind;
+namespace Flick;
 
 internal static class DxgiDisplays
 {
@@ -141,11 +140,5 @@ internal static class DxgiDisplays
     {
         string name=selected??System.Windows.Forms.Screen.PrimaryScreen?.DeviceName??throw new InvalidOperationException("No primary display is available.");
         return Select(EnumerateDisplays(),name);
-    }
-    internal static int WriteDisplayInfo()
-    {
-        Directory.CreateDirectory(ReplayEngine.DataFolder);
-        File.WriteAllText(Path.Combine(ReplayEngine.DataFolder,"display-info.json"),System.Text.Json.JsonSerializer.Serialize(new{Displays=EnumerateDisplays(),SelectedPrimary=Resolve(null)},new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
-        return 0;
     }
 }
