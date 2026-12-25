@@ -2,7 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 
-namespace Rewind;
+namespace Flick;
 
 internal static class PatchNotes
 {
@@ -13,7 +13,7 @@ internal static class PatchNotes
     private static string ReadNotes()
     {
         var assembly=typeof(PatchNotes).Assembly;
-        using var stream=assembly.GetManifestResourceStream("Rewind.PatchNotes.txt");
+        using var stream=assembly.GetManifestResourceStream("Flick.PatchNotes.txt");
         using var reader=stream is null?null:new StreamReader(stream);
         return reader?.ReadToEnd()??"";
     }
@@ -34,8 +34,7 @@ internal static class PatchNotes
             {
                 if(!IsUpgrade(File.ReadAllText(marker).Trim(),version))return null;
             }
-            else if(!File.Exists(Path.Combine(folder,"preferences.json")) &&
-                    !File.Exists(Path.Combine(folder,"rewind.log")))
+            else if(!File.Exists(Path.Combine(folder,"preferences.json")))
             {
                 Record(marker,version);
                 return null;
@@ -144,8 +143,8 @@ internal static class PatchNotes
                 category.Children.Add(heading);
                 content.Children.Add(new Border
                 {
-                    Background=ThemePalette.Divider,
-                    BorderBrush=featured?ThemePalette.Accent:ThemePalette.Line,
+                    Background=ThemePalette.Panel,
+                    BorderBrush=featured?ThemePalette.Accent:ThemePalette.Panel,
                     BorderThickness=featured?new Thickness(3,1,1,1):new Thickness(1),
                     CornerRadius=new CornerRadius(8),
                     Padding=new Thickness(14,12,14,12),

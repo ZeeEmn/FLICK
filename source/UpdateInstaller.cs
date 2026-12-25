@@ -5,7 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32;
 
-namespace Rewind;
+namespace Flick;
 
 internal sealed record UpdateAsset(Uri Url,long Size,string Sha256);
 
@@ -86,7 +86,7 @@ internal static class UpdateInstaller
         using var registry=Registry.CurrentUser.OpenSubKey(@"Software\FLICK\Installer");
         var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"))
         {UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Folder};
-        using var script=typeof(UpdateInstaller).Assembly.GetManifestResourceStream("Rewind.ApplyUpdate.ps1")
+        using var script=typeof(UpdateInstaller).Assembly.GetManifestResourceStream("Flick.ApplyUpdate.ps1")
             ??throw new InvalidOperationException("The update helper is missing from this build.");
         using var reader=new StreamReader(script);
         foreach(string argument in new[]{"-NoProfile","-NonInteractive","-EncodedCommand",Convert.ToBase64String(Encoding.Unicode.GetBytes(reader.ReadToEnd()))})

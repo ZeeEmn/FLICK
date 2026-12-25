@@ -1,6 +1,6 @@
 using System.IO;
 using System.Windows.Media.Imaging;
-namespace Rewind;
+namespace Flick;
 internal static class ScreenshotCapture
 {
     private static readonly SemaphoreSlim Gate=new(1,1);

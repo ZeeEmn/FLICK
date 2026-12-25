@@ -5,7 +5,7 @@ using System.Windows;
 using System.Windows.Interop;
 using Forms=System.Windows.Forms;
 
-namespace Rewind;
+namespace Flick;
 
 internal sealed class App : System.Windows.Application
 {
@@ -25,23 +25,32 @@ internal sealed class App : System.Windows.Application
     [STAThread]
     public static int Main(string[] args)
     {
-        try{SecurityBootstrap.Initialize();var app=new App();app.Run();return 0;}catch(Exception e){MessageBox.Show(e.Message,"FLICK could not start");return 1;}
+        try{SecurityBootstrap.Initialize();var app=new App();CrashLog.Attach(app);app.Run();return 0;}catch(Exception e){CrashLog.Write("Closed by an error: "+e);MessageBox.Show(e.Message,"FLICK could not start");return 1;}
+    }
+    // Versions before 1.4.0 use a different mutex, so also look for the program itself.
+    private static bool OtherInstanceRunning()
+    {
+        using var current=Process.GetCurrentProcess();
+        bool found=false;
+        foreach(var process in Process.GetProcessesByName("FLICK"))
+            using(process)found|=process.Id!=current.Id&&process.SessionId==current.SessionId;
+        return found;
     }
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        bool inspection=false;
-        instance=new Mutex(true,inspection?"Local\\FLICK.InterfaceInspection":"Local\\REWIND.Development",out bool created);
-        if(!created){MessageBox.Show("FLICK is already running. Exit the older tray instance before launching this version.","FLICK");Shutdown();return;}
+        instance=new Mutex(true,"Local\\FLICK.Application",out bool created);
+        if(!created||OtherInstanceRunning()){MessageBox.Show("FLICK is already running. Exit the older tray instance before launching this version.","FLICK");Shutdown();return;}
         ShutdownMode=ShutdownMode.OnExplicitShutdown;
+        CrashLog.Write("Started FLICK "+UpdateChecker.DisplayVersion);
         engine=new ReplayEngine();
-        shell=new Shell(engine,()=>Shutdown(),inspection);
-        if(!inspection){hud=new HudWindow();shell.ViewSettingsChanged+=UpdateHud;engine.AudioChanged+=AudioStateChanged;UpdateHud();Microsoft.Win32.SystemEvents.UserPreferenceChanged+=ThemeSystemChanged;}
+        shell=new Shell(engine,()=>Shutdown());
+        hud=new HudWindow();shell.ViewSettingsChanged+=UpdateHud;engine.AudioChanged+=AudioStateChanged;UpdateHud();Microsoft.Win32.SystemEvents.UserPreferenceChanged+=ThemeSystemChanged;
         messages=new HwndSource(new HwndSourceParameters("FLICK hotkeys"){Width=0,Height=0,WindowStyle=0});
         messages.AddHook(MessageHook);
         shell.ShortcutApplyRequested+=(panel,save,screenshot)=>SetShortcuts(panel,save,screenshot);
         shell.ShortcutCaptureStateChanged+=listening=>{if(messages is null)return;if(listening){UnregisterHotKey(messages.Handle,1);UnregisterHotKey(messages.Handle,2);UnregisterHotKey(messages.Handle,3);screenshotKey=false;}else {SetShortcuts(shell.PanelShortcut,shell.SaveShortcut,shell.ScreenshotShortcut);}};
-        if(!inspection){SetShortcuts(shell.PanelShortcut,shell.SaveShortcut,shell.ScreenshotShortcut);}
+        SetShortcuts(shell.PanelShortcut,shell.SaveShortcut,shell.ScreenshotShortcut);
         var menu=new Forms.ContextMenuStrip();
         menu.Items.Add("Open FLICK Home",null,(_,_)=>shell.ShowHome());
         var replayMenuItem=menu.Items.Add("FLICK It",null,async(_,_)=>await shell.SaveClipAsync());
@@ -57,13 +66,13 @@ internal sealed class App : System.Windows.Application
         {
             UpdateHud();if(tray is not null)tray.Text=engine.Active?"FLICK - replay recording":"FLICK - replay paused";
         });
-        var showPatchNotes=inspection?null:PatchNotes.Prepare();
+        var showPatchNotes=PatchNotes.Prepare();
         _=shell.BeginBackgroundAsync();
         shell.ShowHome();
-        if(!inspection&&UpdateInstaller.ReadResult() is {} installResult)
+        if(UpdateInstaller.ReadResult() is {} installResult)
             Dispatcher.BeginInvoke(()=>shell.ShowUpdateWindow(new UpdateResult(UpdateState.Unavailable,installResult)));
         if(showPatchNotes is not null)Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background,showPatchNotes);
-        if(!inspection)_=shell.CheckForUpdatesAsync();
+        _=shell.CheckForUpdatesAsync();
     }
     private bool SetShortcuts(string panel,string save,string screenshot)
     {
@@ -88,11 +97,11 @@ internal sealed class App : System.Windows.Application
         }
         return IntPtr.Zero;
     }
-    private void ShowPanel(){shell?.ShowOverlay();}
     protected override void OnExit(ExitEventArgs e)
     {
         if(engine is not null)engine.AudioChanged-=AudioStateChanged;if(shell is not null)shell.ViewSettingsChanged-=UpdateHud;Microsoft.Win32.SystemEvents.UserPreferenceChanged-=ThemeSystemChanged;hud?.Close();tray?.Dispose();
         if(messages is not null){UnregisterHotKey(messages.Handle,1);UnregisterHotKey(messages.Handle,2);UnregisterHotKey(messages.Handle,3);messages.RemoveHook(MessageHook);messages.Dispose();messages=null;}
+        if(engine is not null)CrashLog.Write("Exited normally");
         shell?.Release();engine?.Dispose();instance?.Dispose();base.OnExit(e);
     }
 }

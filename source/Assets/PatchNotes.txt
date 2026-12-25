@@ -1,11 +1,47 @@
-# Patch Notes V1.3.1:
+# Patch Notes V1.4:
 
 ## New:
 
-### Separate Audio Interface Channels
-In Settings → Audio lanes, open Choose channels on a compatible Windows input to record selected channels as separate tracks. Each channel can have its own name, meter, and mute control.
+### Background Edit Saves
+Save as New File and Overwrite Current File close the editor and show progress in Clips. New exports get a placeholder card. Select Cancel beside the progress bar to stop an export before it finishes. Overwrite still validates the entire video and audio before replacing the original.
+
+### A New Look
+FLICK's red now sits on deep navy, with cleaner panels and fewer lines. To keep the black look, choose Pure Dark Onyx in Settings, under Appearance.
+
+## Bug Fixes:
+
+### Replay Keeps Running When Games Change Display Mode
+FLICK now reconnects inside the running recorder when a game switches display mode, instead of restarting it and losing your replay history. Repeated failures wait longer between attempts.
+
+### Clips Can No Longer Be Hours Old
+FLICK now notices when the recorder freezes and restarts it. If there is no recent footage, it tells you instead of saving an old clip.
+
+### Up-To-Date Clips On Quiet Screens
+On NVIDIA, a clip saved while little was moving on screen could end well before you pressed the shortcut. Footage is now ready every two seconds.
+
+### Recording Recovers After A Long Idle
+After more than half an hour without a screen change, the recording clock could stop, which broke new clips and could make memory use keep growing. FLICK now starts a fresh recording when the screen comes back.
+
+### FLICK Records Why It Closed
+Errors and exits are written to crash.log in the FLICK data folder, on your computer only. A single interface error no longer closes FLICK.
 
 ## QOL Changes:
 
-### Audio Device Changes While Paused
-Pause replay to change audio devices or channels. Mute and unmute still work during replay.
+### Smoother Sidebar In Demanding Games
+The sidebar no longer uses a transparent window, so it stays smooth when a game keeps the GPU full.
+
+### Faster FLICK It Saves
+Replay saves use faster AAC encoding. Your individual audio tracks and the default stereo mix stay in the saved clip. The background check of a new clip now decodes keyframes and audio instead of every frame.
+
+### Faster Editor Saves
+Eligible trims and exports at the original size copy the encoded video and audio without re-encoding. Edits that need re-encoding keep their separate audio tracks and create the playback mix in the same export pass.
+Re-encoded edits use your graphics card when it supports it.
+
+### No More RAM Limit, And Less RAM Used
+FLICK always keeps the replay length you choose. Replays use less memory, and it is returned to Windows as soon as recording stops.
+
+### Faster Navigation
+Switching between Capture, Clips and Settings is much faster, and Clips keeps your scroll position.
+
+### Clearer Interface
+Capture controls are grouped, the save button shows its shortcut, and clips have readable titles and file sizes. Deleting a clip now asks for a second click.

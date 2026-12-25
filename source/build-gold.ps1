@@ -1,15 +1,15 @@
-param([string]$MsysRoot='C:/msys64',[string]$OutputDirectory=(Join-Path $PSScriptRoot '../build/FLICK-1.2.0'),[switch]$ReuseNativeConfigure,[string]$DotNet='dotnet',[switch]$IncludeWgcBeta)
+param([string]$MsysRoot='C:/msys64',[string]$OutputDirectory=(Join-Path $PSScriptRoot '../build/FLICK-1.4.0'),[switch]$ReuseNativeConfigure,[string]$DotNet='dotnet',[switch]$IncludeWgcBeta)
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath($PSScriptRoot)
 $output=[IO.Path]::GetFullPath($OutputDirectory)
-$queue=Join-Path $root 'native-capture/rewind_queue.h'
-$expected='CEBBF2D37A1164A00FE869254BF18D147D9397F2370B64456E5F9C983BBE28A2'
+$queue=Join-Path $root 'native-capture/flick_queue.h'
+$expected='CF91B4728CAC3DBE8F2D9FE56D642F079ADD101AB26626EFBA3520C1EAF186F6'
 if((Get-FileHash $queue -Algorithm SHA256).Hash -ne $expected){throw 'Queue checksum mismatch'}
 $toolDir=Join-Path $output 'tools';if(Test-Path -LiteralPath $toolDir){throw 'Choose a fresh OutputDirectory; existing release tools are never replaced'};New-Item -ItemType Directory $toolDir -Force | Out-Null
 $env:PATH=(Join-Path $MsysRoot 'ucrt64/bin')+';'+$env:PATH
 $compiler=Join-Path $MsysRoot 'ucrt64/bin/g++.exe'
-$common=@('-std=c++17','-O2','-s','-Wall','-Wextra','-D_WIN32_WINNT=0x0A00','-DREWIND_PRODUCTION','-DREWIND_RELEASE_QUIET','-static','-static-libgcc','-static-libstdc++')
-& $compiler @common -shared (Join-Path $root 'desktop-capture/desktop_bridge.cpp') -o (Join-Path $toolDir 'rewind_desktop_bridge.dll') -ld3d11 -ldxgi -ldxguid -luuid -luser32
+$common=@('-std=c++17','-O2','-s','-Wall','-Wextra','-D_WIN32_WINNT=0x0A00','-DFLICK_PRODUCTION','-DFLICK_RELEASE_QUIET','-static','-static-libgcc','-static-libstdc++')
+& $compiler @common -shared (Join-Path $root 'desktop-capture/desktop_bridge.cpp') -o (Join-Path $toolDir 'flick_desktop_bridge.dll') -ld3d11 -ldxgi -ldxguid -luuid -luser32
 if($LASTEXITCODE -ne 0){throw 'Production bridge build failed'}
 & $compiler -std=c++17 -O2 -s -municode -static -static-libgcc -static-libstdc++ (Join-Path $root 'desktop-capture/screenshot.cpp') -o (Join-Path $toolDir 'flick-screenshot.exe') -luuid -lwindowscodecs -lole32 -luser32 -lgdi32
 if($LASTEXITCODE -ne 0){throw 'Screenshot helper build failed'}
@@ -18,7 +18,7 @@ $options=@();if($ReuseNativeConfigure){$options+='--reuse-config'}
 & (Join-Path $MsysRoot 'usr/bin/bash.exe') $script @options
 if($LASTEXITCODE -ne 0){throw 'Production video tool build failed'}
 foreach($name in @('ffmpeg.exe','ffprobe.exe')){Copy-Item (Join-Path $root "native-capture/build-gold/$name") $toolDir -Force}
-Copy-Item (Join-Path $toolDir 'ffmpeg.exe') (Join-Path $toolDir 'rewind-desktop-capture.exe') -Force
+Copy-Item (Join-Path $toolDir 'ffmpeg.exe') (Join-Path $toolDir 'flick-desktop-capture.exe') -Force
 # Keep the baseline worker separate from the profile-capable GPU-scale worker.
 $profileScript=(Join-Path $root 'native-capture/configure-flick-capture.sh').Replace('\','/');$profileScript='/'+$profileScript.Substring(0,1).ToLower()+$profileScript.Substring(2)
 & (Join-Path $MsysRoot 'usr/bin/bash.exe') $profileScript @options
@@ -33,7 +33,7 @@ if($LASTEXITCODE -ne 0){throw 'Media editing tool build failed'}
 foreach($name in @('ffmpeg.exe','ffprobe.exe')){Copy-Item (Join-Path $root "native-capture/build-flick-media/$name") $toolDir -Force}
 
 if($IncludeWgcBeta){
-    & $compiler @common -shared (Join-Path $root 'wgc-capture/wgc_bridge.cpp') -o (Join-Path $toolDir 'rewind_wgc_bridge.dll') -ld3d11 -ldxgi -ldxguid -luuid -lole32 -luser32 -lruntimeobject
+    & $compiler @common -shared (Join-Path $root 'wgc-capture/wgc_bridge.cpp') -o (Join-Path $toolDir 'flick_wgc_bridge.dll') -ld3d11 -ldxgi -ldxguid -luuid -lole32 -luser32 -lruntimeobject
     if($LASTEXITCODE -ne 0){throw 'WGC bridge build failed'}
     $wgcScript=(Join-Path $root 'native-capture/configure-flick-wgc.sh').Replace('\','/')
     $wgcScript='/'+$wgcScript.Substring(0,1).ToLower()+$wgcScript.Substring(2)
@@ -50,10 +50,10 @@ function Copy-ImmutableTool([string]$Source,[string]$Destination){
     Copy-Item -LiteralPath $Source -Destination $target
 }
 $prepared=Join-Path $root 'release-tools';New-Item -ItemType Directory $prepared -Force | Out-Null
-foreach($name in @('ffmpeg.exe','ffprobe.exe','rewind-desktop-capture.exe','flick-screenshot.exe')){Copy-ImmutableTool (Join-Path $toolDir $name) $prepared}
-$bridgePrepared=Join-Path $root 'bridge-tools/v1.3.1';New-Item -ItemType Directory $bridgePrepared -Force | Out-Null
-Copy-ImmutableTool (Join-Path $toolDir 'rewind_desktop_bridge.dll') $bridgePrepared
-$profilePrepared=Join-Path $root 'profile-tools/v1.3.1';New-Item -ItemType Directory $profilePrepared -Force | Out-Null
+foreach($name in @('ffmpeg.exe','ffprobe.exe','flick-desktop-capture.exe','flick-screenshot.exe')){Copy-ImmutableTool (Join-Path $toolDir $name) $prepared}
+$bridgePrepared=Join-Path $root 'bridge-tools/v1.4.0';New-Item -ItemType Directory $bridgePrepared -Force | Out-Null
+Copy-ImmutableTool (Join-Path $toolDir 'flick_desktop_bridge.dll') $bridgePrepared
+$profilePrepared=Join-Path $root 'profile-tools/v1.4.0';New-Item -ItemType Directory $profilePrepared -Force | Out-Null
 Copy-ImmutableTool (Join-Path $toolDir 'flick-profile-capture.exe') $profilePrepared
 $transcoderPrepared=Join-Path $root 'release-tools';New-Item -ItemType Directory $transcoderPrepared -Force | Out-Null
 Copy-ImmutableTool (Join-Path $toolDir 'flick-transcoder.exe') $transcoderPrepared

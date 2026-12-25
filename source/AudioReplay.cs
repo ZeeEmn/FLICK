@@ -3,7 +3,7 @@ using System.IO;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
-namespace Rewind;
+namespace Flick;
 // Separate bounded audio history. No changes to native video capture, leases, or synchronization.
 internal sealed class AudioReplay : IDisposable
 {
@@ -16,7 +16,9 @@ internal sealed class AudioReplay : IDisposable
             =>base.GetAudioClientStreamFlags()|DisplayHide;
     }
 
-    private sealed record Packet(double Start,byte[] Bytes);
+    // Silence keeps its length but no samples.
+    private sealed record Packet(double Start,byte[]? Bytes,int Length);
+    private static byte[]? KeepSound(ReadOnlySpan<byte> data)=>data.IndexOfAnyExcept((byte)0)<0?null:data.ToArray();
     private sealed class Track : IDisposable
     {
         internal readonly object Gate=new();
@@ -114,9 +116,8 @@ internal sealed class AudioReplay : IDisposable
                 capture.WaveFormat=track.Format;
                 capture.DataAvailable+=(_,e)=>{
                     if(e.BytesRecorded<=0)return;
-                    var data=new byte[e.BytesRecorded];
-                    if(track.Enabled&&!track.Muted)Buffer.BlockCopy(e.Buffer,0,data,0,data.Length);
-                    StorePacket(track,data,clock.Elapsed.TotalSeconds);
+                    var data=track.Enabled&&!track.Muted?KeepSound(e.Buffer.AsSpan(0,e.BytesRecorded)):null;
+                    StorePacket(track,data,e.BytesRecorded,clock.Elapsed.TotalSeconds);
                 };
             }
             else
@@ -149,20 +150,26 @@ internal sealed class AudioReplay : IDisposable
         bool muted=track.Muted;
         foreach(var (index,lane) in track.Channels)
         {
-            var data=new byte[frames*splitter.MonoFormat.BlockAlign];
-            if(lane.Enabled&&!muted)splitter.CopyChannel(buffer.AsSpan(0,bytes),index,data);
-            StorePacket(lane,data,end);
+            int length=frames*splitter.MonoFormat.BlockAlign;
+            byte[]? data=null;
+            if(lane.Enabled&&!muted)
+            {
+                data=new byte[length];
+                splitter.CopyChannel(buffer.AsSpan(0,bytes),index,data);
+                if(data.AsSpan().IndexOfAnyExcept((byte)0)<0)data=null;
+            }
+            StorePacket(lane,data,length,end);
         }
     }
 
-    private void StorePacket(Track track,byte[] data,double end)
+    private void StorePacket(Track track,byte[]? data,int length,double end)
     {
-        double duration=data.Length/(double)track.Format.AverageBytesPerSecond;
+        double duration=length/(double)track.Format.AverageBytesPerSecond;
         lock(track.Gate)
         {
             double proposed=end-duration;
             double start=Math.Abs(proposed-track.LastEnd)<.15?track.LastEnd:Math.Max(track.LastEnd,proposed);
-            var packet=new Packet(start,data);
+            var packet=new Packet(start,data,length);
             track.Packets.Enqueue(packet);
             track.Latest=packet;
             track.LastEnd=start+duration;
@@ -219,9 +226,8 @@ internal sealed class AudioReplay : IDisposable
             Packet? packet;double lastEnd;
             lock(lane.Gate){packet=lane.Latest;lastEnd=lane.LastEnd;}
             double peak=0;
-            if(lane.Enabled&&!device.Muted&&device.Available&&packet is not null&&clock.Elapsed.TotalSeconds-lastEnd<.5)
+            if(lane.Enabled&&!device.Muted&&device.Available&&packet?.Bytes is {} data&&clock.Elapsed.TotalSeconds-lastEnd<.5)
             {
-                byte[] data=packet.Bytes;
                 for(int i=0;i+1<data.Length;i+=32)peak=Math.Max(peak,Math.Abs((int)(short)(data[i]|data[i+1]<<8))/32768d);
             }
             return new Meter(id,lane.Title,peak,lane.Enabled,device.Muted,device.Available);
@@ -249,10 +255,11 @@ internal sealed class AudioReplay : IDisposable
             int align=track.Format.BlockAlign;long total=(long)(seconds*track.Format.AverageBytesPerSecond)/align*align,position=0;
             byte[] silence=new byte[8192];
             foreach(var packet in packets){
+                if(packet.Bytes is not {} sound)continue; // Gaps are written as silence below.
                 long offset=(long)((packet.Start-start)*track.Format.AverageBytesPerSecond)/align*align;
-                long skip=Math.Max(0,position-offset),at=Math.Max(position,offset);if(skip>=packet.Bytes.Length||at>=total)continue;
+                long skip=Math.Max(0,position-offset),at=Math.Max(position,offset);if(skip>=sound.Length||at>=total)continue;
                 while(position<at){int n=(int)Math.Min(silence.Length,at-position);writer.Write(silence,0,n);position+=n;}
-                int count=(int)Math.Min(packet.Bytes.Length-skip,total-position);writer.Write(packet.Bytes,(int)skip,count);position+=count;
+                int count=(int)Math.Min(sound.Length-skip,total-position);writer.Write(sound,(int)skip,count);position+=count;
             }
             while(position<total){int n=(int)Math.Min(silence.Length,total-position);writer.Write(silence,0,n);position+=n;}
             files.Add(new(file,title));

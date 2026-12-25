@@ -5,7 +5,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace Rewind;
+namespace Flick;
 internal enum UpdateState { Current, Available, Unavailable }
 internal sealed record UpdateResult(UpdateState State,string Message,string? Tag=null,UpdateAsset? Installer=null)
 {

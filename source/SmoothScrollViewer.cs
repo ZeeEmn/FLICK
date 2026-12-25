@@ -3,14 +3,13 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-namespace Rewind;
+namespace Flick;
 // Pixel scrolling on the UI render dispatcher; subscribed only while interpolation is active.
 internal sealed class SmoothScrollViewer : ScrollViewer
 {
     private bool animating;
     private double target,current,lastWheel,acceleration=1;
     private long lastFrame;
-    internal bool IsAnimating=>animating;
     internal SmoothScrollViewer(){CanContentScroll=false;PanningMode=PanningMode.VerticalOnly;Unloaded+=(_,_)=>Stop();IsVisibleChanged+=(_,_)=>{if(!IsVisible)Stop();};ScrollChanged+=(_,e)=>{if(e.ExtentHeightChange!=0||e.ViewportHeightChange!=0)target=Math.Clamp(target,0,ScrollableHeight);};}
     protected override void OnMouseWheel(MouseWheelEventArgs e){if(e.Handled||ScrollableHeight<=0)return;ScrollBy(-e.Delta/120.0);e.Handled=true;}
     internal void ScrollBy(double notches){

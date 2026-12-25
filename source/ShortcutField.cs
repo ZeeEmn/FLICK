@@ -4,7 +4,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
-namespace Rewind;
+namespace Flick;
 internal sealed class ShortcutField : TextBox
 {
     private readonly Func<string> current;
@@ -19,7 +19,7 @@ internal sealed class ShortcutField : TextBox
         PreviewKeyDown+=async(_,e)=>{e.Handled=true;if(!listening)BeginCapture();Key key=e.Key==Key.System?e.SystemKey:e.Key;if(key==Key.Escape){CancelCapture();return;}try{string value=Shortcut.Capture(e);if(value.Length==0)return;pending=true;if(await commit(value)){pending=false;CancelCapture();}else{Text="Shortcut unavailable — try another";pending=false;}}catch(Exception error){pending=false;Text="Press Any Key...";ToolTip=error.Message;}};
         Unloaded+=(_,_)=>CancelCapture();
     }
-    private void BeginCapture(){if(listening||pending)return;listening=true;captureState(this,true);Text="Press Any Key...";Foreground=ThemePalette.Accent;Effect=null;Focus();Keyboard.Focus(this);SelectAll();}
+    private void BeginCapture(){if(listening||pending)return;listening=true;captureState(this,true);Text="Press Any Key...";Foreground=ThemePalette.AccentText;Effect=null;Focus();Keyboard.Focus(this);SelectAll();}
     internal void RefreshText(){if(!listening&&!pending)Text=current();}
     internal void CancelCapture(){if(!listening)return;listening=false;if(Effect is DropShadowEffect glow)glow.BeginAnimation(DropShadowEffect.OpacityProperty,null);Effect=null;Text=current();Foreground=ThemePalette.Foreground;captureState(this,false);}
 }

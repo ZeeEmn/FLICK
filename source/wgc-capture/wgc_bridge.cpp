@@ -31,6 +31,7 @@ extern "C" HRESULT WINAPI CreateDirect3D11DeviceFromDXGIDevice(IDXGIDevice*,IIns
 #include <stdexcept>
 #include <cstdio>
 #include "bridge_api.h"
+#include "../native-capture/flick_health.h"
 using Microsoft::WRL::ComPtr;
 using namespace ABI::Windows::Foundation;
 using namespace ABI::Windows::Graphics;
@@ -96,6 +97,7 @@ struct Bridge : std::enable_shared_from_this<Bridge> {
     std::atomic<uint64_t> events{0},discarded{0},empty_events{0},callback_skips{0};
     uint64_t sequence=0;int64_t previous_time=0,next_time=0;
     RwPacingStats pacing{};
+    FlickHealth health;
     HRESULT border_query=E_NOINTERFACE,border_set=E_NOINTERFACE,border_read=E_NOINTERFACE;
     boolean border_required=true;
     unsigned immediate_context=0;
@@ -180,7 +182,7 @@ struct Bridge : std::enable_shared_from_this<Bridge> {
             context->Flush();++flushes;
             // Close WGC's two-buffer lease immediately after GPU submission, never after encoding.
             close_object(frame.Get());frame.Reset();
-            ++copies;
+            ++copies;health.copied();
             slot.state.store(Ready,std::memory_order_release);claimed=-1;
             const int64_t interval=10000000/fps;
             if(!next_time)next_time=timestamp.Duration;
@@ -188,7 +190,7 @@ struct Bridge : std::enable_shared_from_this<Bridge> {
             SetEvent(ready);
         }catch(const std::exception& e){
             close_object(frame.Get());if(claimed>=0)slots[claimed].state.store(Free,std::memory_order_release);
-            fprintf(stderr,"rewind WGC frame failure: %s\n",e.what());++errors;error=true;SetEvent(ready);
+            fprintf(stderr,"flick WGC frame failure: %s\n",e.what());++errors;error=true;SetEvent(ready);
         }
     }
 };
@@ -219,7 +221,7 @@ static int start_bridge(ID3D11Device* owner,ID3D11Texture2D* const* textures,uns
         check(CoIncrementMTAUsage(&b->mta_cookie));
         struct Apartment {HRESULT hr=RoInitialize(RO_INIT_MULTITHREADED);~Apartment(){if(SUCCEEDED(hr))RoUninitialize();}} apartment;
         check(apartment.hr);
-        wchar_t stop_name[96];swprintf(stop_name,96,L"Local\\REWIND.WgcStop.%lu",GetCurrentProcessId());
+        wchar_t stop_name[96];swprintf(stop_name,96,L"Local\\FLICK.WgcStop.%lu",GetCurrentProcessId());
         b->stopped=CreateEventW(nullptr,TRUE,FALSE,stop_name);
         if(!b->ready||!b->stopped||!b->completion)throw std::runtime_error("WGC event creation failed");
         auto supported=factory<IGraphicsCaptureSessionStatics>(RuntimeClass_Windows_Graphics_Capture_GraphicsCaptureSession);
@@ -243,6 +245,7 @@ static int start_bridge(ID3D11Device* owner,ID3D11Texture2D* const* textures,uns
             HRESULT opened=device1->OpenSharedResource1(handle,IID_PPV_ARGS(b->slots[i].texture.GetAddressOf()));CloseHandle(handle);check(opened);
             check(b->device->CreateRenderTargetView(b->slots[i].texture.Get(),nullptr,b->slots[i].view.GetAddressOf()));++b->opened;
         }
+        b->health.open();
         } // Discard mode never creates a fence, backend texture, view or shared handle.
         dxgi.Reset();check(b->device.As(&dxgi));ComPtr<IInspectable> inspectable;
         check(CreateDirect3D11DeviceFromDXGIDevice(dxgi.Get(),inspectable.GetAddressOf()));check(inspectable.As(&b->winrt_device));
@@ -259,7 +262,7 @@ static int start_bridge(ID3D11Device* owner,ID3D11Texture2D* const* textures,uns
             b->border_read=border->get_IsBorderRequired(&b->border_required);
         }
         wchar_t requested[8]{};
-        DWORD request_length=GetEnvironmentVariableW(L"REWIND_WGC_NATIVE_PACING",requested,8);
+        DWORD request_length=GetEnvironmentVariableW(L"FLICK_WGC_NATIVE_PACING",requested,8);
         b->pacing.requested=!(request_length==1 && requested[0]==L'0');
         b->pacing.requested_interval=(10000000+fps-1)/fps; // ceil: never request faster than target.
         b->pacing.set_hr=b->pacing.read_hr=S_FALSE;
@@ -281,7 +284,7 @@ static int start_bridge(ID3D11Device* owner,ID3D11Texture2D* const* textures,uns
         check(b->item->add_Closed(callback<ITypedEventHandler<GraphicsCaptureItem*,IInspectable*>,IGraphicsCaptureItem>([weak](auto,auto){if(auto p=weak.lock()){p->closed=true;SetEvent(p->ready);}return S_OK;}).Get(),&b->closed_token));
         check(b->session->StartCapture());
         *output=new RwWgcBridge{b};return 0;
-    }catch(const std::exception& e){fprintf(stderr,"rewind WGC initialization failed: %s\n",e.what());return -1;}
+    }catch(const std::exception& e){fprintf(stderr,"flick WGC initialization failed: %s\n",e.what());return -1;}
 }
 extern "C" __declspec(dllexport) int WINAPI RwWgcBridgeBorderInfo(RwWgcBridge* wrapper,char* output,unsigned capacity){
     if(!wrapper||!output||!capacity)return -1;auto b=wrapper->impl;
@@ -303,7 +306,7 @@ extern "C" __declspec(dllexport) int WINAPI RwWgcDiscardRun(HWND hwnd,unsigned s
     RwWgcBridge* wrapper=nullptr;
     if(start_bridge(nullptr,nullptr,1,1,60,hwnd,&wrapper,true,adapter_index)<0)return 1;
     auto b=wrapper->impl;
-    char border_json[768];if(RwWgcBridgeBorderInfo(wrapper,border_json,sizeof(border_json))==0)printf("rewind_wgc_border=%s\n",border_json);
+    char border_json[768];if(RwWgcBridgeBorderInfo(wrapper,border_json,sizeof(border_json))==0)printf("flick_wgc_border=%s\n",border_json);
     LARGE_INTEGER frequency,start,now;QueryPerformanceFrequency(&frequency);QueryPerformanceCounter(&start);
     int64_t next_sample=start.QuadPart+frequency.QuadPart;
     uint64_t previous_events=0,previous_frames=0;double previous_seconds=0;
@@ -313,7 +316,7 @@ extern "C" __declspec(dllexport) int WINAPI RwWgcDiscardRun(HWND hwnd,unsigned s
         double elapsed=double(now.QuadPart-start.QuadPart)/frequency.QuadPart;
         if(now.QuadPart>=next_sample||elapsed>=seconds){
             uint64_t events=b->events.load(),frames=b->discarded.load();double interval=elapsed-previous_seconds;
-            printf("rewind_wgc_discard_sample={\"ElapsedSeconds\":%.6f,\"FrameEvents\":%llu,\"DiscardedFrames\":%llu,\"EventRate\":%.6f,\"DiscardRate\":%.6f}\n",elapsed,(unsigned long long)events,(unsigned long long)frames,(events-previous_events)/interval,(frames-previous_frames)/interval);
+            printf("flick_wgc_discard_sample={\"ElapsedSeconds\":%.6f,\"FrameEvents\":%llu,\"DiscardedFrames\":%llu,\"EventRate\":%.6f,\"DiscardRate\":%.6f}\n",elapsed,(unsigned long long)events,(unsigned long long)frames,(events-previous_events)/interval,(frames-previous_frames)/interval);
             fflush(stdout);previous_events=events;previous_frames=frames;previous_seconds=elapsed;
             next_sample=now.QuadPart+frequency.QuadPart;
         }
@@ -329,15 +332,18 @@ extern "C" __declspec(dllexport) int WINAPI RwWgcDiscardRun(HWND hwnd,unsigned s
     b->shutdown();
     if(b->opened || b->fence || b->context || b->copies.load())result=1;
     double elapsed=double(now.QuadPart-start.QuadPart)/frequency.QuadPart;
-    printf("rewind_wgc_discard_stats={\"Api\":\"WGC\",\"Mode\":\"RawDiscard\",\"FramePoolCapacity\":2,\"BackendPoolCapacity\":0,\"FrameEvents\":%llu,\"ArrivedFrames\":%llu,\"DiscardedFrames\":%llu,\"EmptyEvents\":%llu,\"CallbackSkips\":%llu,\"AcquisitionErrors\":%llu,\"GpuCopySubmissions\":0,\"PublishedFrames\":0,\"EncodedFrames\":0,\"OpenedNtTextures\":0,\"OpenedHardwareFence\":0,\"ElapsedSeconds\":%.6f,\"AverageEventRate\":%.6f,\"AverageDiscardRate\":%.6f,\"TargetClosed\":%s,\"StopRequested\":%s,\"CleanShutdown\":%s}\n",
+    printf("flick_wgc_discard_stats={\"Api\":\"WGC\",\"Mode\":\"RawDiscard\",\"FramePoolCapacity\":2,\"BackendPoolCapacity\":0,\"FrameEvents\":%llu,\"ArrivedFrames\":%llu,\"DiscardedFrames\":%llu,\"EmptyEvents\":%llu,\"CallbackSkips\":%llu,\"AcquisitionErrors\":%llu,\"GpuCopySubmissions\":0,\"PublishedFrames\":0,\"EncodedFrames\":0,\"OpenedNtTextures\":0,\"OpenedHardwareFence\":0,\"ElapsedSeconds\":%.6f,\"AverageEventRate\":%.6f,\"AverageDiscardRate\":%.6f,\"TargetClosed\":%s,\"StopRequested\":%s,\"CleanShutdown\":%s}\n",
         (unsigned long long)b->events.load(),(unsigned long long)b->arrived.load(),(unsigned long long)b->discarded.load(),(unsigned long long)b->empty_events.load(),(unsigned long long)b->callback_skips.load(),(unsigned long long)b->errors.load(),elapsed,b->events.load()/elapsed,b->discarded.load()/elapsed,b->closed?"true":"false",interrupted?"true":"false",result==0&&!b->error?"true":"false");
-    printf("rewind_wgc_pacing={\"Requested\":%s,\"Supported\":%s,\"Applied\":%s,\"Status\":\"%s\",\"QueryHResult\":%ld,\"SetHResult\":%ld,\"ReadHResult\":%ld,\"RequestedInterval100ns\":%lld,\"EffectiveInterval100ns\":%lld,\"ImmediateContext\":%s}\n",
+    printf("flick_wgc_pacing={\"Requested\":%s,\"Supported\":%s,\"Applied\":%s,\"Status\":\"%s\",\"QueryHResult\":%ld,\"SetHResult\":%ld,\"ReadHResult\":%ld,\"RequestedInterval100ns\":%lld,\"EffectiveInterval100ns\":%lld,\"ImmediateContext\":%s}\n",
         b->pacing.requested?"true":"false",b->pacing.supported?"true":"false",b->pacing.applied?"true":"false",pacing_status(b->pacing),(long)b->pacing.query_hr,(long)b->pacing.set_hr,(long)b->pacing.read_hr,(long long)b->pacing.requested_interval,(long long)b->pacing.effective_interval,b->immediate_context?"true":"false");
     fflush(stdout);if(b->error)result=1;delete wrapper;return result;
 }
 extern "C" __declspec(dllexport) int WINAPI RwWgcBridgeNext(RwWgcBridge* wrapper,RwWgcFrame* frame) {
     if(!wrapper||!frame)return -1;auto b=wrapper->impl;
     if(b->error)return -1;if(b->stopping || WaitForSingleObject(b->stopped,0)==WAIT_OBJECT_0)return 2;
+    b->health.beat();
+    bool any_free=false;for(auto& slot:b->slots)any_free|=slot.state.load(std::memory_order_relaxed)==Bridge::Free;
+    b->health.busy(!any_free);
     int index=-1;uint64_t oldest=UINT64_MAX;
     for(unsigned i=0;i<8;++i)if(b->slots[i].state.load(std::memory_order_acquire)==Bridge::Ready && b->slots[i].sequence<oldest){oldest=b->slots[i].sequence;index=(int)i;}
     if(index<0){if(b->closed||!b->source_alive()){b->closed=true;return 2;}WaitForSingleObject(b->ready,2);return 0;}

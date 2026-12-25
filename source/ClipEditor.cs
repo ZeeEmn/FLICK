@@ -7,7 +7,7 @@ using System.Windows.Input;
 using System.Windows.Automation;
 using System.Windows.Threading;
 
-namespace Rewind;
+namespace Flick;
 // Preview and multi-segment editing share the same decoder.
 internal sealed class ClipEditor : Grid
 {
@@ -42,29 +42,27 @@ internal sealed class ClipEditor : Grid
     private readonly DispatcherTimer seekResume=new(){Interval=TimeSpan.FromMilliseconds(180)};
     private bool resumeAfterSeek,resumePending;
     private ClipFiles.Info? info;
-    private bool busy,closed,playing,seeking,updating,trimming,releasing;
-    private CancellationTokenSource? saveCancellation;
-    private string? savedPath;
-    private Exception? saveError;
-    private readonly Action<string>? saved;
+    private bool closed,playing,seeking,updating,trimming;
+    private readonly Action<ClipFiles.EditSegment[],ClipFiles.VideoSize?,bool,int[],string?> queueSave;
     private double scrubPosition;
     private (Rect Clip,Matrix Transform)? currentFraming;
     private readonly TaskCompletionSource ready=new(),previewReady=new();
     private RoutedEventHandler opened=null!,ended=null!;private EventHandler<ExceptionRoutedEventArgs> failed=null!;
     internal Task Ready=>ready.Task;
     internal Task PreviewReady=>previewReady.Task;
-    internal ClipEditor(string path,ReplayEngine engine,Action close,bool trimming=true,Action<string>? saved=null,Action<double,bool>? next=null,double volume=1,bool muted=false,Action<double,bool>? previous=null,Action? toggleFullscreen=null){
-        this.path=path;this.engine=engine;this.close=close;this.trimming=trimming;this.saved=saved;this.muted=muted;
+    internal ClipEditor(string path,ReplayEngine engine,Action close,
+        Action<ClipFiles.EditSegment[],ClipFiles.VideoSize?,bool,int[],string?> queueSave,bool trimming=true,Action<double,bool>? next=null,double volume=1,bool muted=false,Action<double,bool>? previous=null,Action? toggleFullscreen=null){
+        this.path=path;this.engine=engine;this.close=close;this.trimming=trimming;this.queueSave=queueSave;this.muted=muted;
         editPanel=new VideoEditPanel(()=>timeline.Value);
         editPanel.Track.ScrubStarted+=BeginScrub;
         editPanel.Track.Seek+=position=>{if(info is not null&&seeking)QueueSeek(position);};
         editPanel.Track.ScrubEnded+=EndScrub;
-        editPanel.Changed+=()=>{if(editPanel.Cropping&&(playing||resumePending))SetPlaying(false);saveError=null;Update();};
+        editPanel.Changed+=()=>{if(editPanel.Cropping&&(playing||resumePending))SetPlaying(false);Update();};
         cropOverlay.Changed+=editPanel.SetCrop;
         Focusable=true;
         System.Windows.Documents.TextElement.SetFontFamily(this,Typography.Inter);Background=ThemePalette.Surface;
         for(int i=0;i<8;i++)content.RowDefinitions.Add(new(){Height=i==2?new GridLength(1,GridUnitType.Star):GridLength.Auto});Children.Add(content);
-        var heading=new DockPanel();var cancel=Button("X",()=>{if(busy)saveCancellation?.Cancel();else Dismiss();});cancel.ToolTip="Close preview";DockPanel.SetDock(cancel,Dock.Right);heading.Children.Add(cancel);
+        var heading=new DockPanel();var cancel=Button("X",Dismiss);cancel.ToolTip="Close preview";DockPanel.SetDock(cancel,Dock.Right);heading.Children.Add(cancel);
         var headingText=new TextBlock{Text=trimming?"Edit Video":"Clip preview",FontSize=22,FontWeight=FontWeights.SemiBold,Foreground=ThemePalette.Foreground};
         heading.Children.Add(headingText);header=heading;content.Children.Add(header);
         fileLabel=new TextBlock{Text=Path.GetFileName(path),Foreground=ThemePalette.Muted,TextTrimming=TextTrimming.CharacterEllipsis,Margin=new Thickness(0,10,0,12)};
@@ -83,14 +81,14 @@ internal sealed class ClipEditor : Grid
         mediaHost.MouseLeftButtonUp+=(_,e)=>{if(!editPanel.Cropping&&TogglePlayback())e.Handled=true;};
         SetIcon(previousClip,"M16,3 L16,17 L6,10 Z M4,3 L4,17 L2,17 L2,3 Z","Previous clip");
         previousClip.IsEnabled=previous is not null;
-        previousClip.Click+=(_,_)=>{if(!busy&&!closed)previous?.Invoke(previewVolume.Value,this.muted);};
+        previousClip.Click+=(_,_)=>{if(!closed)previous?.Invoke(previewVolume.Value,this.muted);};
         playback.Children.Add(previousClip);
         playback.Children.Add(Button("−5s",()=>SeekRelative(-5)));
         playback.Children.Add(play);
         playback.Children.Add(Button("+5s",()=>SeekRelative(5)));
         nextClip.IsEnabled=next is not null;
         nextClip.ToolTip=next is null?"Last clip in the gallery":"Play the next clip in gallery order";
-        nextClip.Click+=(_,_)=>{if(!busy&&!closed)next?.Invoke(previewVolume.Value,this.muted);};
+        nextClip.Click+=(_,_)=>{if(!closed)next?.Invoke(previewVolume.Value,this.muted);};
         playback.Children.Add(nextClip);
         range.Foreground=ThemePalette.Foreground;range.VerticalAlignment=VerticalAlignment.Center;range.Margin=new Thickness(10,0,14,0);playback.Children.Add(range);
         var volumeControls=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,10,0)};
@@ -113,7 +111,7 @@ internal sealed class ClipEditor : Grid
         viewerActions.Children.Add(edit);
         if(toggleFullscreen is not null)
         {
-            fullscreenButton.Click+=(_,_)=>{if(!busy)toggleFullscreen();};
+            fullscreenButton.Click+=(_,_)=>{if(!closed)toggleFullscreen();};
             viewerActions.Children.Add(fullscreenButton);
             SetFullscreenIcon();
         }
@@ -128,26 +126,26 @@ internal sealed class ClipEditor : Grid
             Content=new SmoothScrollViewer{Content=audioTracks,MaxHeight=84,VerticalScrollBarVisibility=ScrollBarVisibility.Hidden}});
         actions.HorizontalAlignment=HorizontalAlignment.Right;
         actions.VerticalAlignment=VerticalAlignment.Top;
-        actions.Children.Add(Button("Save as New File",()=>_=SaveAsync(false)));
-        actions.Children.Add(Button("Overwrite Current File",()=>_=SaveAsync(true)));
+        actions.Children.Add(Button("Save as New File",()=>Save(false)));
+        actions.Children.Add(Button("Overwrite Current File",()=>Save(true)));
         SetColumn(actions,1);
         export.Children.Add(actions);
         trimArea.Children.Add(export);
         content.Children.Add(trimArea);content.Children.Add(message);content.Children.Add(retry);retry.Click+=(_,_)=>OpenVideo();for(int i=0;i<content.Children.Count;i++)Grid.SetRow(content.Children[i],i);
         timeline.AddHandler(Thumb.DragStartedEvent,new DragStartedEventHandler((_,_)=>BeginScrub()));timeline.AddHandler(Thumb.DragCompletedEvent,new DragCompletedEventHandler((_,_)=>EndScrub()));
-        timeline.PreviewMouseLeftButtonDown+=(_,e)=>{if(info is null||busy)return;BeginScrub();e.Handled=true;SeekFraction(e.GetPosition(timeline).X/Math.Max(1,timeline.ActualWidth));timeline.CaptureMouse();};
+        timeline.PreviewMouseLeftButtonDown+=(_,e)=>{if(info is null)return;BeginScrub();e.Handled=true;SeekFraction(e.GetPosition(timeline).X/Math.Max(1,timeline.ActualWidth));timeline.CaptureMouse();};
         timeline.PreviewMouseMove+=(_,e)=>{if(timeline.IsMouseCaptured&&e.LeftButton==System.Windows.Input.MouseButtonState.Pressed)SeekFraction(e.GetPosition(timeline).X/Math.Max(1,timeline.ActualWidth));};
         timeline.PreviewMouseLeftButtonUp+=(_,_)=>EndScrub();
         timeline.LostMouseCapture+=(_,_)=>EndScrub();
         timeline.ValueChanged+=(_,_)=>{if(!updating&&seeking)QueueSeek(timeline.Value);};
         opened=(_,_)=>{
-            if(closed||busy||releasing)return;
+            if(closed)return;
             videoReady=true;previewError=null;retry.Visibility=Visibility.Collapsed;
             video.Position=TimeSpan.Zero;EnablePlayback();Update();previewReady.TrySetResult();
         };
-        ended=(_,_)=>{if(!playing||busy||releasing)return;SetPlaying(false);Seek(this.trimming?editPanel.NextKept(0)??0:0);};
+        ended=(_,_)=>{if(!playing)return;SetPlaying(false);Seek(this.trimming?editPanel.NextKept(0)??0:0);};
         failed=(_,e)=>{
-            if(busy||releasing||closed)return;
+            if(closed)return;
             ShowPreviewError(e.ErrorException);
         };
         video.MediaOpened+=opened;video.MediaEnded+=ended;video.MediaFailed+=failed;
@@ -164,10 +162,10 @@ internal sealed class ClipEditor : Grid
                 if(Math.Abs(item.Player.Position.TotalSeconds-position)>.12)item.Player.Position=video.Position;
             Update();
         };
-        scrub.Tick+=(_,_)=>{scrub.Stop();if(seeking&&!closed&&!busy)SeekVideo(scrubPosition);};
-        seekResume.Tick+=(_,_)=>{seekResume.Stop();bool resume=resumePending;resumePending=false;if(!closed&&!busy&&!releasing&&!seeking&&IsVisible)SetPlaying(resume);};
+        scrub.Tick+=(_,_)=>{scrub.Stop();if(seeking&&!closed)SeekVideo(scrubPosition);};
+        seekResume.Tick+=(_,_)=>{seekResume.Stop();bool resume=resumePending;resumePending=false;if(!closed&&!seeking&&IsVisible)SetPlaying(resume);};
         PreviewKeyDown+=(_,e)=>{
-            if(Keyboard.Modifiers!=ModifierKeys.None||closed||busy||releasing)return;
+            if(Keyboard.Modifiers!=ModifierKeys.None||closed)return;
             if(toggleFullscreen is not null&&(fullscreen&&e.Key==Key.Escape||e.Key==Key.F&&Keyboard.FocusedElement is not TextBox))
             {if(!e.IsRepeat)toggleFullscreen();e.Handled=true;return;}
             if(e.Key==Key.M){if(!e.IsRepeat)ToggleMute();e.Handled=true;return;}
@@ -209,7 +207,7 @@ internal sealed class ClipEditor : Grid
         if(play.IsEnabled)SetPlaying(!trimming);
     }
     private void OpenVideo(){
-        if(closed||busy||releasing)return;
+        if(closed)return;
         SetPlaying(false);videoReady=false;play.IsEnabled=false;previewError=null;retry.Visibility=Visibility.Collapsed;
         message.Text="Loading preview...";
         try{
@@ -267,9 +265,9 @@ internal sealed class ClipEditor : Grid
     {
         foreach(var item in audio)item.Player.Volume=!muted&&item.Keep.IsChecked==true?previewVolume.Value*item.Level.Value:0;
     }
-    internal void SeekFraction(double fraction){if(info is null||busy||closed)return;double value=info.Duration*Math.Clamp(fraction,0,1);if(seeking)QueueSeek(value);else Seek(value);}
+    internal void SeekFraction(double fraction){if(info is null||closed)return;double value=info.Duration*Math.Clamp(fraction,0,1);if(seeking)QueueSeek(value);else Seek(value);}
     private void BeginScrub(){
-        if(seeking||closed||busy||releasing||info is null)return;
+        if(seeking||closed||info is null)return;
         bool resume=playing||resumePending;SetPlaying(false);resumeAfterSeek=resume;seeking=true;scrubPosition=timeline.Value;
         foreach(var item in audio)item.Player.IsMuted=true;
     }
@@ -277,27 +275,27 @@ internal sealed class ClipEditor : Grid
         if(!seeking)return;
         scrub.Stop();seeking=false; // Clear before releasing capture, which raises LostMouseCapture.
         if(timeline.IsMouseCaptured)timeline.ReleaseMouseCapture();
-        if(closed||busy||releasing)return;
+        if(closed)return;
         SeekVideo(scrubPosition);foreach(var item in audio)item.Player.Position=video.Position;
         resumePending=resumeAfterSeek;seekResume.Stop();seekResume.Start();
     }
     private void QueueSeek(double value){
-        if(closed||busy||releasing)return;
+        if(closed)return;
         scrubPosition=value;updating=true;timeline.Value=value;updating=false;
         if(trimming)editPanel.SetPlayhead(value);
         // Keep only the newest request. Audio stays paused and is positioned once on release.
         if(!scrub.IsEnabled)scrub.Start();
     }
     private void SeekVideo(double value){video.Position=TimeSpan.FromSeconds(Math.Clamp(value,0,info?.Duration??double.MaxValue));updating=true;timeline.Value=value;updating=false;Update();}
-    private void Seek(double value){if(closed||busy)return;SeekVideo(value);foreach(var item in audio)item.Player.Position=video.Position;}
+    private void Seek(double value){if(closed)return;SeekVideo(value);foreach(var item in audio)item.Player.Position=video.Position;}
     private void SeekRelative(double seconds)
     {
-        if(!videoReady||busy||closed||releasing||seeking)return;
+        if(!videoReady||closed||seeking)return;
         Seek(video.Position.TotalSeconds+seconds);
     }
     private bool TogglePlayback()
     {
-        if(!videoReady||!audioReady||!play.IsEnabled||closed||busy||releasing)return false;
+        if(!videoReady||!audioReady||!play.IsEnabled||closed)return false;
         bool next=!(playing||resumePending||(seeking&&resumeAfterSeek));
         EndScrub();
         if(next&&trimming)
@@ -320,8 +318,8 @@ internal sealed class ClipEditor : Grid
         if(trimming)editPanel.SetPlayhead(timeline.Value);
         ApplyFraming();
         if(info is null)return;range.Text=$"{TimeSpan.FromSeconds(video.Position.TotalSeconds):mm\\:ss\\.f} / {TimeSpan.FromSeconds(info.Duration):mm\\:ss\\.f}";
-        if(saveError is not null||previewError is not null)return;
-        if(!busy)message.Text=trimming&&editPanel.Cropping?"Drag the crop edges or corners. This crop applies to the selected segment.":"";
+        if(previewError is not null)return;
+        message.Text=trimming&&editPanel.Cropping?"Drag the crop edges or corners. This crop applies to the selected segment.":"";
     }
 
     private void ApplyFraming()
@@ -361,40 +359,25 @@ internal sealed class ClipEditor : Grid
         return new Rect(area.X+(area.Width-w)/2,area.Y+(area.Height-h)/2,w,h);
     }
 
-    private async Task SaveAsync(bool overwrite){
-        if(busy||info is null)return;
+    private void Save(bool overwrite)
+    {
+        if(closed||info is null)return;
         var segments=editPanel.Kept();
-        ClipFiles.VideoSize? size;
+        ClipFiles.VideoSize? size=null;
+        string? error=null;
         try
         {
             if(segments.Length==0)throw new InvalidDataException("Keep at least one segment before exporting.");
             size=editPanel.Resized();
         }
-        catch(InvalidDataException error){saveError=error;message.Text=error.Message;return;}
-        editPanel.StopCrop();
+        catch(InvalidDataException e){error=e.Message;}
         int[] keep=audio.Where(a=>a.Keep.IsChecked==true).Select(a=>a.Track.Ordinal).ToArray();
-        busy=true;saveError=null;savedPath=null;trimArea.IsEnabled=false;timeline.IsEnabled=false;edit.IsEnabled=false;play.IsEnabled=false;
-        bool canAdvance=nextClip.IsEnabled;nextClip.IsEnabled=false;
-        using var cancellation=new CancellationTokenSource();saveCancellation=cancellation;
-        var progress=new Progress<string>(stage=>{if(!closed)message.Text=stage;});
-        try{
-            message.Text="Closing preview...";await ReleasePlayerAsync(overwrite,cancellation.Token);
-            string result=await Task.Run(()=>ClipFiles.SaveEditAsync(path,segments,size,overwrite,progress,cancellation.Token,keep));
-            savedPath=result;engine.ScheduleValidation(result);Dismiss();saved?.Invoke(result);engine.NotifyClipsChanged();
-        }catch(Exception e){
-            saveError=e;if(closed)return;message.Text=e is OperationCanceledException?"Edit cancelled or timed out.":e.Message;busy=false;trimArea.IsEnabled=true;timeline.IsEnabled=true;edit.IsEnabled=true;play.IsEnabled=true;nextClip.IsEnabled=canAdvance;releasing=false;
-            if(!videoCanvas.Children.Contains(video))videoCanvas.Children.Add(video);busy=false;OpenVideo();if(previewError is null)message.Text=e is OperationCanceledException?"Edit cancelled or timed out.":e.Message;foreach(var item in audio){if(!mediaHost.Children.Contains(item.Player))mediaHost.Children.Add(item.Player);int i=audio.IndexOf(item);if(i<audioFiles.Count&&File.Exists(audioFiles[i])){item.Player.Source=new Uri(audioFiles[i]);item.Player.Play();item.Player.Pause();}}
-        }finally{saveCancellation=null;busy=false;}
-    }
-    private async Task ReleasePlayerAsync(bool overwrite,CancellationToken cancellation){
-        releasing=true;Release();video.Clock=null;videoCanvas.Children.Remove(video);foreach(var item in audio)mediaHost.Children.Remove(item.Player);
-        // Let WPF apply Close/Source=null and unload the media presentation before probing its OS handle.
-        await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ContextIdle);
-        if(overwrite)await Task.Run(()=>ClipFiles.WaitForFileReleaseAsync(path,TimeSpan.FromSeconds(8),cancellation));
+        Dismiss();
+        queueSave(segments,size,overwrite,keep,error);
     }
     private void Release(){progress.Stop();scrub.Stop();seekResume.Stop();resumePending=false;seeking=false;playing=false;video.Stop();video.Source=null;video.Close();foreach(var item in audio){item.Player.Stop();item.Player.Source=null;item.Player.Close();}}
     private void Finish(){loading.Cancel();ready.TrySetCanceled();previewReady.TrySetCanceled();video.MediaOpened-=opened;video.MediaEnded-=ended;video.MediaFailed-=failed;Release();string[] disposableFiles=audioFiles.ToArray();foreach(var item in audio)mediaHost.Children.Remove(item.Player);videoCanvas.Children.Remove(video);audioFiles.Clear();audio.Clear();audioTracks.Children.Clear();
         _=Task.Run(async()=>{foreach(string file in disposableFiles)for(int attempt=0;attempt<6;attempt++){try{File.Delete(file);break;}catch(IOException){await Task.Delay(60);}catch(UnauthorizedAccessException){break;}}});}
-    internal void CloseForHide(){if(closed)return;saveCancellation?.Cancel();closed=true;releasing=true;Finish();Dispatcher.BeginInvoke(close);}
+    internal void CloseForHide(){if(closed)return;closed=true;Finish();Dispatcher.BeginInvoke(close);}
     private void Dismiss(){closed=true;Finish();close();}
 }

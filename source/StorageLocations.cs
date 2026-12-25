@@ -1,5 +1,5 @@
 using System.IO;
-namespace Rewind;
+namespace Flick;
 internal static class StorageLocations
 {
     private static string? current;

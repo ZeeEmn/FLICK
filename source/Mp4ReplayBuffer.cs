@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Text;
 
-namespace Rewind;
+namespace Flick;
 
 // Keeps complete fragmented-MP4 boxes, never a ring of arbitrary video bytes.
 // Incomplete writes cannot become saved fragments. Save snapshots share immutable packets.
@@ -10,9 +10,13 @@ internal sealed class Mp4ReplayBuffer : Stream
 {
     internal record Track(uint Id, uint Scale, bool Video, uint DefaultFlags);
     internal record Timing(uint TrackId, ulong Time, int Position, bool Wide);
-    internal record Fragment(byte[] Moof, byte[] Mdat, long OriginalOffset,
-        double Start, double End, bool StartsVideoKeyframe, Timing[] Timings);
-    internal record Snapshot(byte[] Header, Fragment[] Fragments, double Origin, double Seconds);
+    internal record Fragment(byte[] Moof, MediaBlock Mdat, long OriginalOffset,
+        double Start, double End, bool StartsVideoKeyframe, Timing[] Timings, long Arrived);
+    internal sealed record Snapshot(byte[] Header, Fragment[] Fragments, double Origin, double Seconds) : IDisposable
+    {
+        private int disposed;
+        public void Dispose(){if(Interlocked.Exchange(ref disposed,1)==0)foreach(var f in Fragments)f.Mdat.Release();}
+    }
     private readonly object gate = new();
     private readonly List<byte[]> headers = [];
     private readonly List<(long Offset,byte[] Data)> prefixBoxes = [];
@@ -22,16 +26,22 @@ internal sealed class Mp4ReplayBuffer : Stream
     private readonly byte[] boxHeader = new byte[16];
     private int headerRead, headerNeeded=8, incomingRead;
     private byte[]? incoming;
+    private MediaBlock? incomingMedia;
+    private int incomingLength;
+    private bool disposed;
     private byte[]? currentMoof;
     private long moofOffset, consumed, position, retained, totalWritten;
     private int seconds = 60;
-    private readonly long MaxBytes;
-    internal Mp4ReplayBuffer():this(MemoryPolicy.Plan(60,"Balanced",MemoryPolicy.Available()).VideoBytes){}
-    internal Mp4ReplayBuffer(long maxBytes)
-    {
-        if(maxBytes<=0)throw new InvalidOperationException("Not enough available RAM to start replay safely.");
-        MaxBytes=maxBytes;
-    }
+    // Rejects corrupt sizes only. A two-second fragment at the highest quality is about 15 MB.
+    private const long LargestBox=64L*1024*1024;
+    // A clip starts at the first keyframe inside the requested time, so older video is never used.
+    private const double SpareSeconds=2;
+    // Footage is also dropped by arrival time, so wrong timestamps can never make memory grow without end.
+    private const double ArrivalSlackSeconds=15;
+    internal Func<long> Clock {get;init;}=()=>Environment.TickCount64;
+    // Read by the watchdog, which must never wait for the lock of a recording that is stuck.
+    private double latestTime;
+    internal double LatestTime=>Volatile.Read(ref latestTime);
     public event Action? Updated;
     public int HistorySeconds { get { lock(gate) return seconds; } set { lock(gate) { seconds=Math.Clamp(value,1,300); Prune(); } } }
     public (double Seconds, long Bytes) Statistics { get { lock(gate) return (fragments.Count==0 ? 0 : Math.Max(0,fragments.Last!.Value.End-fragments.First!.Value.Start),retained); } }
@@ -56,6 +66,7 @@ internal sealed class Mp4ReplayBuffer : Stream
         bool changed=false;
         lock(gate)
         {
+            ObjectDisposedException.ThrowIf(disposed,this);
             if(position<Length)
             {
                 int copied=0;
@@ -73,7 +84,7 @@ internal sealed class Mp4ReplayBuffer : Stream
             int cursor=offset,end=checked(offset+count);
             while(cursor<end)
             {
-                if(incoming is null)
+                if(incomingLength==0)
                 {
                     int n=Math.Min(headerNeeded-headerRead,end-cursor);
                     Buffer.BlockCopy(buffer,cursor,boxHeader,headerRead,n);cursor+=n;headerRead+=n;
@@ -81,20 +92,70 @@ internal sealed class Mp4ReplayBuffer : Stream
                     uint small=U32(boxHeader,0);
                     if(small==1 && headerNeeded==8){headerNeeded=16;continue;}
                     ulong size=small==1?U64(boxHeader,8):small;
-                    if(size<(ulong)headerNeeded || size>(ulong)Math.Min(64L*1024*1024,MaxBytes/2))throw new InvalidDataException("Unsupported or unbounded MP4 box size.");
-                    incoming=new byte[(int)size];
-                    Buffer.BlockCopy(boxHeader,0,incoming,0,headerRead);incomingRead=headerRead;
+                    if(size<(ulong)headerNeeded || size>(ulong)LargestBox)throw new InvalidDataException("Unsupported or unbounded MP4 box size.");
+                    incomingLength=(int)size;
+                    if(currentMoof is not null&&Type(boxHeader,0)=="mdat")incomingMedia=AllocateMedia(incomingLength);
+                    else incoming=new byte[incomingLength];
+                    boxHeader.AsSpan(0,headerRead).CopyTo(IncomingSpan());incomingRead=headerRead;
                 }
-                int copy=Math.Min(incoming.Length-incomingRead,end-cursor);
-                Buffer.BlockCopy(buffer,cursor,incoming,incomingRead,copy);cursor+=copy;incomingRead+=copy;
-                if(incomingRead==incoming.Length)
+                int copy=Math.Min(incomingLength-incomingRead,end-cursor);
+                buffer.AsSpan(cursor,copy).CopyTo(IncomingSpan()[incomingRead..]);cursor+=copy;incomingRead+=copy;
+                if(incomingRead==incomingLength)
                 {
-                    Process(incoming,consumed);
-                    consumed+=incoming.Length;incoming=null;incomingRead=0;headerRead=0;headerNeeded=8;changed=true;
+                    if(incomingMedia is {} media){AddFragment(media);incomingMedia=null;}
+                    else Process(incoming!,consumed);
+                    consumed+=incomingLength;incoming=null;incomingLength=0;incomingRead=0;headerRead=0;headerNeeded=8;changed=true;
                 }
             }
         }
         if(changed) Updated?.Invoke();
+    }
+
+    private Span<byte> IncomingSpan()=>incomingMedia is {} media?media.GetSpan():incoming;
+
+    // If Windows is out of memory, give up the oldest footage instead of stopping the recording.
+    private MediaBlock AllocateMedia(int length)
+    {
+        while(true)
+        {
+            try{return new MediaBlock(length);}
+            catch(OutOfMemoryException) when(fragments.Count>1)
+            {
+                for(int drop=(fragments.Count+1)/2;drop>0;drop--)RemoveOldest();
+            }
+        }
+    }
+
+    private void AddFragment(MediaBlock media)
+    {
+        var f=ParseFragment(currentMoof!,media,moofOffset);
+        fragments.AddLast(f);
+        Volatile.Write(ref latestTime,f.End);
+        retained+=f.Moof.Length+f.Mdat.Length;
+        currentMoof=null;
+        Prune();
+    }
+
+    private void RemoveOldest()
+    {
+        var first=fragments.First!.Value;
+        retained-=first.Moof.Length+first.Mdat.Length;
+        fragments.RemoveFirst();
+        first.Mdat.Release();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if(disposing)lock(gate)
+        {
+            if(!disposed)
+            {
+                disposed=true;
+                while(fragments.Count>0)RemoveOldest();
+                incomingMedia?.Release();incomingMedia=null;
+            }
+        }
+        base.Dispose(disposing);
     }
 
     private void Process(byte[] box,long offset)
@@ -112,26 +173,15 @@ internal sealed class Mp4ReplayBuffer : Stream
             if(type=="moov") ParseTracks(box);
         }
         else if(type=="moof") { currentMoof=box; moofOffset=offset; }
-        else if(type=="mdat" && currentMoof is not null)
-        {
-            var f=ParseFragment(currentMoof,box,moofOffset);
-            fragments.AddLast(f);
-            retained+=f.Moof.Length+f.Mdat.Length;
-            currentMoof=null;
-            Prune();
-        }
     }
 
     private void Prune()
     {
         if(fragments.Count==0)return;
-        double cutoff=fragments.Last!.Value.End-seconds-10;
-        while(fragments.Count>1 && (fragments.First!.Value.End<cutoff || retained>MaxBytes))
-        {
-            var first=fragments.First!.Value;
-            retained-=first.Moof.Length+first.Mdat.Length;
-            fragments.RemoveFirst();
-        }
+        var newest=fragments.Last!.Value;
+        double cutoff=newest.End-seconds-SpareSeconds;
+        long arrivedCutoff=newest.Arrived-(long)((seconds+SpareSeconds+ArrivalSlackSeconds)*1000);
+        while(fragments.Count>1 && (fragments.First!.Value.End<cutoff||fragments.First.Value.Arrived<arrivedCutoff))RemoveOldest();
     }
 
     public Snapshot TakeSnapshot(int requestedSeconds)
@@ -151,6 +201,7 @@ internal sealed class Mp4ReplayBuffer : Stream
             if(start<0)throw new InvalidOperationException("No verified keyframe is buffered yet. Wait a moment and save again. No file was saved.");
             var selected=all[start..];
             double origin=selected.SelectMany(f=>f.Timings).Min(t=>t.Time/(double)tracks[t.TrackId].Scale);
+            foreach(var f in selected)f.Mdat.AddReference();
             return new Snapshot(headers.SelectMany(b=>b).ToArray(),selected,origin,Math.Max(0,end-origin));
         }
     }
@@ -180,7 +231,7 @@ internal sealed class Mp4ReplayBuffer : Stream
                         BinaryPrimitives.WriteUInt64BigEndian(moof.AsSpan(tfhd+16,8),checked((ulong)(file.Position+delta)));
                     }
             await file.WriteAsync(moof);
-            await file.WriteAsync(f.Mdat);
+            await file.WriteAsync(f.Mdat.Memory);
         }
         await file.FlushAsync();
         file.Flush(true);
@@ -205,7 +256,7 @@ internal sealed class Mp4ReplayBuffer : Stream
             }
     }
 
-    private Fragment ParseFragment(byte[] moof,byte[] mdat,long offset)
+    private Fragment ParseFragment(byte[] moof,MediaBlock mdat,long offset)
     {
         List<Timing> timings=[];
         double start=double.MaxValue,end=0;
@@ -253,7 +304,7 @@ internal sealed class Mp4ReplayBuffer : Stream
             start=Math.Min(start,a);end=Math.Max(end,b);
         }
         if(timings.Count==0)throw new InvalidDataException("Fragment has no timestamped tracks.");
-        return new Fragment(moof,mdat,offset,start,end,keyframe,timings.ToArray());
+        return new Fragment(moof,mdat,offset,start,end,keyframe,timings.ToArray(),Clock());
     }
 
     internal static IEnumerable<int> Children(byte[] bytes,int parent)

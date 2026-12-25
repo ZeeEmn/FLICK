@@ -4,7 +4,7 @@ using System.Windows.Input;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
-namespace Rewind;
+namespace Flick;
 internal sealed class ProductSettings
 {
     public bool HudEnabled {get;set;}=true;
@@ -32,7 +32,7 @@ internal sealed class ProductSettings
         CaptureBackend=WgcCapture.Normalize(CaptureBackend);
         if(string.IsNullOrWhiteSpace(CaptureDisplay)||CaptureDisplay.Length>260)CaptureDisplay=null;
         if(HudPosition is not ("Top-Right" or "Top-Left" or "Bottom-Right" or "Bottom-Left"))HudPosition="Top-Right";
-        if(ThemeVariant is not ("System Default" or "Pure Dark Onyx" or "Light Mode"))ThemeVariant="System Default";
+        if(!ThemePalette.Variants.Contains(ThemeVariant))ThemeVariant="System Default";
         if(!ThemePalette.ValidHex(AccentHex))AccentHex=ThemePalette.DefaultAccent;
         AudioSources=AudioSourceSetting.Normalize(AudioSources);
         try{if(StoragePath is not null)StoragePath=LocalPaths.Require(StoragePath);}catch{StoragePath=null;}
@@ -44,7 +44,7 @@ internal sealed class ProductSettings
         PanelShortcut=Unique(PanelShortcut,"Alt + Z");SaveShortcut=Unique(SaveShortcut,"Alt + F10");ScreenshotShortcut=Unique(ScreenshotShortcut,"Alt + 0");
     }
     internal static ProductSettings Load(){
-        var value=new ProductSettings();try{string file=Path.Combine(ReplayEngine.DataFolder,"preferences.json");if(!File.Exists(file))file=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"REWIND","preferences.json");if(new FileInfo(file).Length<=65536)value=JsonSerializer.Deserialize<ProductSettings>(File.ReadAllText(file),new JsonSerializerOptions{MaxDepth=16})??value;}catch{}
+        var value=new ProductSettings();try{string file=Path.Combine(ReplayEngine.DataFolder,"preferences.json");if(new FileInfo(file).Length<=65536)value=JsonSerializer.Deserialize<ProductSettings>(File.ReadAllText(file),new JsonSerializerOptions{MaxDepth=16})??value;}catch{}
         value.Normalize();value.ApplySetupChoice();return value;
     }
 
@@ -59,7 +59,6 @@ internal sealed class ProductSettings
     private static readonly object SaveGate=new();
     internal void Save(){lock(SaveGate){Normalize();Directory.CreateDirectory(ReplayEngine.DataFolder);string path=Path.Combine(ReplayEngine.DataFolder,"preferences.json"),temp=path+".tmp";File.WriteAllText(temp,JsonSerializer.Serialize(this));File.Move(temp,path,true);}}
     internal void ApplyStartup(){using var key=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");if(LaunchOnLogin)key.SetValue("FLICK","\""+Environment.ProcessPath+"\"");else key.DeleteValue("FLICK",false);
-        if(key.GetValue("REWIND") is string legacy&&legacy.StartsWith('"')){int end=legacy.IndexOf('"',1);if(end>1){string? directory=Path.GetDirectoryName(legacy[1..end]);if(directory is not null&&File.Exists(Path.Combine(directory,"REWIND.dll"))&&File.Exists(Path.Combine(directory,"NAudio.Wasapi.dll")))key.DeleteValue("REWIND",false);}}
     }
 }
 internal sealed record AudioChannelSetting(int Index,string? Name);

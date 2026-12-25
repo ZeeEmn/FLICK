@@ -2,7 +2,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 
-namespace Rewind;
+namespace Flick;
 internal sealed class ReplaySlider : FrameworkElement
 {
     internal static readonly DependencyProperty SecondsProperty=DependencyProperty.Register(nameof(Seconds),typeof(int),typeof(ReplaySlider),new FrameworkPropertyMetadata(60,FrameworkPropertyMetadataOptions.AffectsRender,(d,e)=>((ReplaySlider)d).Changed?.Invoke((int)e.NewValue)));

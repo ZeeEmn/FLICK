@@ -1,5 +1,5 @@
 using System.Runtime.InteropServices;
-namespace Rewind;
+namespace Flick;
 internal static class FeedbackLink
 {
     internal const string Url="https://github.com/ZeeEmn/FLICK/issues/";

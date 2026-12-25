@@ -16,20 +16,51 @@ static class Program
             foreach(string name in new[]{"flick.ico","flick.png"})File.Copy(Path.Combine(folder,"Assets",name),Path.Combine(assets,name),true);
             AssemblyLoadContext.Default.Resolving+=(_,name)=>File.Exists(Path.Combine(folder,name.Name+".dll"))?AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(folder,name.Name+".dll")):null;
             var assembly=AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(folder,"FLICK.dll"));
-            Type Type(string name)=>assembly.GetType("Rewind."+name,true)!;
+            Type Type(string name)=>assembly.GetType("Flick."+name,true)!;
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
-            var planMemory=Type("MemoryPolicy").GetMethod("Plan",BindingFlags.Static|BindingFlags.NonPublic)!;
-            object Memory(long available,string profile,int requested=300)=>planMemory.Invoke(null,[requested,profile,available])!;
-            int Seconds(object plan)=>(int)plan.GetType().GetProperty("Seconds")!.GetValue(plan)!;
-            long VideoBytes(object plan)=>(long)plan.GetType().GetProperty("VideoBytes")!.GetValue(plan)!;
-            const long GiB=1024L*1024*1024;
-            var highMemory=Memory(19*GiB,"Very High");
-            Check(Seconds(highMemory)==300&&VideoBytes(highMemory)>310L*7_500_000,
-                "A 32 GB PC with 19 GiB available can request five minutes at Very High");
-            var lowMemory=Memory(2*GiB,"Very High");
-            Check(Seconds(lowMemory)>0&&Seconds(lowMemory)<300&&Seconds(Memory(2*GiB,"Default"))>Seconds(lowMemory),
-                "Low available RAM produces a shorter duration and lower bitrate allows more history");
-            Check(Seconds(Memory(256*1024*1024,"Very High"))==0,"Very low available RAM refuses unsafe replay allocation");
+            var healthType=Type("CaptureHealth");var sampleType=Type("CaptureSample");
+            object Sample(long beat,long copies,long lastCopy=1000,long reconnecting=0,bool busy=false)=>Activator.CreateInstance(sampleType,beat,copies,lastCopy,reconnecting,busy)!;
+            string? Watch(int seconds,Func<int,object?> sample,Func<int,long> bytes,Func<int,double>? time=null)
+            {
+                var health=Activator.CreateInstance(healthType,true)!;
+                for(int i=0;i<seconds;i++)healthType.GetMethod("Observe",I)!.Invoke(health,[sample(i),bytes(i),time?.Invoke(i)??i]);
+                return (string?)healthType.GetProperty("Problem",I)!.GetValue(health);
+            }
+            Check(Watch(600,i=>Sample(i,i*60),i=>i*1000L) is null,"Normal recording is healthy");
+            Check(Watch(36000,i=>Sample(i,5),_=>1000) is null,"A still screen for ten hours is healthy");
+            Check(Watch(600,i=>Sample(i,5,1000,1),_=>1000) is null,"Waiting for a locked display is healthy");
+            Check(Watch(600,i=>Sample(i,i/60),i=>i/60) is null,"A clock ticking once a minute is healthy");
+            Check(Watch(120,i=>Sample(i,i*3L),_=>1000) is null,"A nearly still screen that has not finished a fragment is healthy");
+            Check(Watch(30,_=>Sample(7,7),_=>1000) is not null,"A frozen capture loop is detected");
+            Check(Watch(30,i=>Sample(i,50,1000,0,true),_=>1000) is not null,"A stuck encoder is detected");
+            Check(Watch(30,i=>Sample(i,i*60),_=>1000) is not null,"Frames with no video output are detected");
+            Check(Watch(60,_=>null,_=>0) is not null,"A recorder that never starts is detected");
+            Check(Watch(600,i=>Sample(i,i<300?i:i+1,i<300?i*1000L:i*1000L+11*60_000),i=>i*1000L) is not null,"Frames returning after a long idle gap start a new recorder");
+            Check(Watch(600,i=>Sample(i,i/300,i/300*300_000L+1),i=>i/300) is null,"A screen changing every five minutes is healthy");
+            Check(Watch(30,i=>Sample(i,i*60),i=>i*1000L,_=>50) is not null,"Video whose clock has stopped is detected");
+            {
+                // The same fragment again and again stands for a stream whose timestamps have stopped.
+                string raw=Path.Combine(Path.GetTempPath(),"flick-test-"+Guid.NewGuid().ToString("N")+".mp4");
+                var start=new System.Diagnostics.ProcessStartInfo(Path.Combine(folder,"tools","ffmpeg.exe")){UseShellExecute=false,CreateNoWindow=true};
+                foreach(string part in new[]{"-v","error","-f","lavfi","-i","testsrc2=size=320x240:rate=30:duration=2","-pix_fmt","yuv420p","-c:v","libx264","-g","60","-movflags","+frag_keyframe+empty_moov+default_base_moof","-f","mp4",raw})start.ArgumentList.Add(part);
+                using(var tool=System.Diagnostics.Process.Start(start)!){tool.WaitForExit(20000);Check(tool.ExitCode==0,"Test video created");}
+                byte[] video=File.ReadAllBytes(raw);File.Delete(raw);
+                int Find(string type){for(int at=0;at<video.Length;at+=(int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(video.AsSpan(at)))if(System.Text.Encoding.ASCII.GetString(video,at+4,4)==type)return at;throw new Exception("No "+type);}
+                int moof=Find("moof"),mdat=Find("mdat"),end=mdat+(int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(video.AsSpan(mdat));
+                var bufferType=Type("Mp4ReplayBuffer");using var ring=(Stream)Activator.CreateInstance(bufferType,true)!;
+                long clock=0;bufferType.GetProperty("Clock",I)!.SetValue(ring,(Func<long>)(()=>clock));bufferType.GetProperty("HistorySeconds")!.SetValue(ring,60);
+                ring.Write(video,0,moof);
+                for(int i=0;i<5000;i++){clock+=2000;ring.Write(video,moof,end-moof);}
+                long bytes=(((double Seconds,long Bytes))bufferType.GetProperty("Statistics")!.GetValue(ring)!).Bytes;
+                Check(bytes>0&&bytes<=(end-moof)*45L,"Memory stays bounded when timestamps stop ("+bytes/(end-moof)+" of 5000 fragments kept)");
+            }
+            string? Stale(object? sample,bool suspect,long now,int seconds)=>(string?)healthType.GetMethod("StaleReason",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[sample,suspect,now,seconds]);
+            Check(Stale(Sample(1,1,100_000),false,101_000,120) is null,"Recent footage can be saved");
+            Check(Stale(Sample(1,1,100_000),true,101_000,120) is not null,"A frozen recorder cannot save");
+            Check(Stale(Sample(1,1,100_000),false,100_000+2*3_600_000,120) is not null,"Two-hour-old footage cannot be saved as a new clip");
+            Check(Stale(Sample(1,1,100_000,100_000),false,130_000,120) is not null,"Old footage cannot be saved while reconnecting");
+            double Delay(int failures)=>((TimeSpan)healthType.GetMethod("RestartDelay",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[failures])!).TotalSeconds;
+            Check(Delay(0)==2&&Delay(2)>Delay(1)&&Delay(100)==15,"Restart waits grow and stay bounded");
             var preferences=Activator.CreateInstance(Type("ProductSettings"),true)!;
             bool editable=false;int applications=0;
             Func<Task> apply=()=>{applications++;return Task.CompletedTask;};
@@ -65,8 +96,13 @@ static class Program
             try {
                 Check(!Allowed(),"Startup remains locked before engine becomes active");
                 var settingsView=(Grid)Type("Shell").GetMethod("SettingsView",I)!.Invoke(shell,[true])!;
-                var backend=((StackPanel)settingsView.Children[1]).Children.OfType<ComboBox>()
-                    .Single(box=>box.Items.Contains("Windows Graphics Capture (Beta)"));
+                static IEnumerable<DependencyObject> Tree(DependencyObject node)=>LogicalTreeHelper.GetChildren(node)
+                    .OfType<DependencyObject>().SelectMany(child=>Tree(child).Prepend(child));
+                // Each section is attached only while selected, so open them in turn.
+                var backend=Tree(settingsView.Children[0]).OfType<Button>().ToArray().SelectMany(section=>{
+                    section.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    return Tree(settingsView.Children[1]).OfType<ComboBox>().ToArray();
+                }).Single(box=>box.Items.Contains("Windows Graphics Capture (Beta)"));
                 Check(!backend.IsEnabled&&backend.SelectedIndex==0,"DXGI is the default and the backend is locked while replay is armed");
                 backend.SelectedIndex=1;
                 Check(backend.SelectedIndex==0,"A delayed selection cannot switch capture backends while armed");
@@ -87,21 +123,30 @@ static class Program
                 updateTimer.Invoke(shell,null);
                 Check(!timer.IsEnabled,"Turning auto-resume off cancels the pending resume");
                 string notes;
-                using(var resource=assembly.GetManifestResourceStream("Rewind.PatchNotes.txt")!)
+                using(var resource=assembly.GetManifestResourceStream("Flick.PatchNotes.txt")!)
                 using(var reader=new StreamReader(resource))notes=reader.ReadToEnd();
                 var noteContent=(StackPanel)Type("PatchNotes").GetMethod("FormatNotes",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[notes])!;
                 var panels=noteContent.Children.OfType<Border>().ToArray();
-                Check(panels.Length==3,"Patch notes use one panel per category");
-                var featured=(StackPanel)panels.Single(panel=>panel.BorderThickness.Left==3).Child;
-                Check(featured.Children.OfType<TextBlock>().Any(text=>text.Text=="Windows Graphics Capture (Beta)")&&
-                    featured.Children.OfType<Expander>().Single().IsExpanded,"New highlights the WGC announcement and opens its developer notes");
-                var secondary=panels.Where(panel=>panel.BorderThickness.Left!=3).Select(panel=>(StackPanel)panel.Child).ToArray();
-                Check(secondary.SelectMany(panel=>panel.Children.OfType<TextBlock>()).Any(text=>text.Text=="QOL Changes:")&&
-                    secondary.SelectMany(panel=>panel.Children.OfType<Expander>()).Count()==11&&
-                    secondary.SelectMany(panel=>panel.Children.OfType<Expander>()).All(note=>!note.IsExpanded),
+                var headings=notes.ReplaceLineEndings("\n").Split('\n');
+                int Entries(bool featuredOnly)
+                {
+                    int count=0;bool isNew=false;
+                    foreach(string line in headings)
+                        if(line.StartsWith("## "))isNew=line=="## New:";
+                        else if(line.StartsWith("### ")&&isNew==featuredOnly)count++;
+                    return count;
+                }
+                var built=assembly.GetName().Version!;
+                Check(notes.StartsWith("# Patch Notes V"+built.ToString(3)+":")||built.Build==0&&notes.StartsWith("# Patch Notes V"+built.ToString(2)+":"),"Patch notes describe the build version");
+                Check(panels.Length>0&&panels.Length==headings.Count(line=>line.StartsWith("## ")),"Patch notes use one panel per category");
+                Expander[] DevNotes(bool featuredOnly)=>panels.Where(panel=>(panel.BorderThickness.Left==3)==featuredOnly)
+                    .SelectMany(panel=>((StackPanel)panel.Child).Children.OfType<Expander>()).ToArray();
+                Check(DevNotes(true).Length==Entries(true)&&DevNotes(true).All(note=>note.IsExpanded),"New entries open their developer notes");
+                Check(DevNotes(false).Length==Entries(false)&&DevNotes(false).All(note=>!note.IsExpanded),
                     "QOL and bug fix developer notes start collapsed");
                 var version=(TextBlock)Type("Shell").GetMethod("VersionLabel",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,null)!;
-                Check((version.Text=="FLICK v1.2.0"||version.Text.StartsWith("FLICK v1.2.0-dev."))&&
+                string build="FLICK v"+assembly.GetName().Version!.ToString(3);
+                Check((version.Text==build||version.Text.StartsWith(build+"-dev."))&&
                     !version.Text.Contains('+'),"Home footer uses the build version without commit metadata");
                 Check((string)Type("ProductSettings").GetProperty("CaptureBackend")!.GetValue(shellPreferences)! == "Windows Graphics Capture (Beta)"&&Allowed(),
                     "Selecting WGC Beta while paused records the preference without starting replay");

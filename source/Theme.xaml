@@ -5,6 +5,7 @@
       <Grid x:Name="PART_Track" Background="{TemplateBinding Background}" ClipToBounds="True">
         <Border x:Name="PART_Indicator" HorizontalAlignment="Left" Background="{TemplateBinding Foreground}" CornerRadius="1" />
       </Grid>
+      <ControlTemplate.Triggers><Trigger Property="IsIndeterminate" Value="True"><Setter TargetName="PART_Indicator" Property="Visibility" Value="Hidden" /></Trigger></ControlTemplate.Triggers>
     </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style TargetType="Control">
@@ -80,8 +81,8 @@
   <Style TargetType="Button">
     <Setter Property="FontFamily" Value="/FLICK;component/Assets/Fonts/#Inter" />
     <Setter Property="Foreground" Value="{DynamicResource ThemeText}" />
-    <Setter Property="Background" Value="{DynamicResource ThemeSurface}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource ThemeLine}" />
+    <Setter Property="Background" Value="{DynamicResource ThemeSecondary}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ThemeSecondary}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="Padding" Value="12,8" />
     <Setter Property="Margin" Value="3" />
@@ -91,17 +92,13 @@
         <ControlTemplate TargetType="Button">
           <Border x:Name="Border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6">
             <Grid>
-              <Border x:Name="HoverTint" Background="{DynamicResource ThemeAccent}" Opacity="0" CornerRadius="6" IsHitTestVisible="False">
-                <Border.CacheMode>
-                  <BitmapCache />
-                </Border.CacheMode>
-              </Border>
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" />
+              <Border x:Name="HoverTint" Background="{DynamicResource ThemeText}" Opacity="0" CornerRadius="6" IsHitTestVisible="False" />
+              <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" />
             </Grid>
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="Border" Property="BorderBrush" Value="{DynamicResource ThemeAccent}" />
+              <Setter TargetName="Border" Property="BorderBrush" Value="{DynamicResource ThemeAccentText}" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter TargetName="Border" Property="Opacity" Value="0.45" />
@@ -110,7 +107,7 @@
               <Trigger.EnterActions>
                 <BeginStoryboard>
                   <Storyboard Timeline.DesiredFrameRate="60">
-                    <DoubleAnimation Storyboard.TargetName="HoverTint" Storyboard.TargetProperty="Opacity" To="0.14" Duration="0:0:0.15" />
+                    <DoubleAnimation Storyboard.TargetName="HoverTint" Storyboard.TargetProperty="Opacity" To="0.08" Duration="0:0:0.15" />
                   </Storyboard>
                 </BeginStoryboard>
               </Trigger.EnterActions>
@@ -130,8 +127,8 @@
   <Style TargetType="ComboBox">
     <Setter Property="FontFamily" Value="/FLICK;component/Assets/Fonts/#Inter" />
     <Setter Property="Foreground" Value="{DynamicResource ThemeText}" />
-    <Setter Property="Background" Value="{DynamicResource ThemeSurface}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource ThemeLine}" />
+    <Setter Property="Background" Value="{DynamicResource ThemeSecondary}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ThemeSecondary}" />
     <Setter Property="Padding" Value="11,9" />
     <Setter Property="MinHeight" Value="35" />
     <Setter Property="FontSize" Value="12" />
@@ -143,20 +140,16 @@
             <ToggleButton Focusable="False" IsChecked="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}">
               <ToggleButton.Template>
                 <ControlTemplate TargetType="ToggleButton">
-                  <Border Background="{DynamicResource ThemeSurface}" BorderBrush="{DynamicResource ThemeLine}" BorderThickness="1" CornerRadius="6">
-                    <TextBlock Text="v" Foreground="{DynamicResource ThemeMuted}" HorizontalAlignment="Right" Margin="0,0,11,0" VerticalAlignment="Center" />
+                  <Border Background="{DynamicResource ThemeSecondary}" CornerRadius="6">
+                    <Path Data="M0,0 L4,4 L8,0" Stroke="{DynamicResource ThemeMuted}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Right" Margin="0,1,12,0" VerticalAlignment="Center" />
                   </Border>
                 </ControlTemplate>
               </ToggleButton.Template>
             </ToggleButton>
-            <Border x:Name="HoverTint" Background="{DynamicResource ThemeAccent}" Opacity="0" CornerRadius="6" IsHitTestVisible="False">
-              <Border.CacheMode>
-                <BitmapCache />
-              </Border.CacheMode>
-            </Border>
+            <Border x:Name="HoverTint" Background="{DynamicResource ThemeText}" Opacity="0" CornerRadius="6" IsHitTestVisible="False" />
             <ContentPresenter Margin="11,8,29,8" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" IsHitTestVisible="False" VerticalAlignment="Center" />
             <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False" PopupAnimation="None">
-              <Border Background="{DynamicResource ThemeSurface}" BorderBrush="{DynamicResource ThemeLine}" BorderThickness="1" CornerRadius="6" MinWidth="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="230">
+              <Border Background="{DynamicResource ThemePanel}" BorderBrush="{DynamicResource ThemeLine}" BorderThickness="1" CornerRadius="6" MinWidth="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="230">
                 <ScrollViewer>
                   <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
                 </ScrollViewer>
@@ -171,7 +164,7 @@
               <Trigger.EnterActions>
                 <BeginStoryboard>
                   <Storyboard Timeline.DesiredFrameRate="60">
-                    <DoubleAnimation Storyboard.TargetName="HoverTint" Storyboard.TargetProperty="Opacity" To="0.14" Duration="0:0:0.15" />
+                    <DoubleAnimation Storyboard.TargetName="HoverTint" Storyboard.TargetProperty="Opacity" To="0.08" Duration="0:0:0.15" />
                   </Storyboard>
                 </BeginStoryboard>
               </Trigger.EnterActions>
@@ -198,11 +191,7 @@
         <ControlTemplate TargetType="ComboBoxItem">
           <Border Background="{TemplateBinding Background}" CornerRadius="6">
             <Grid>
-              <Border x:Name="HoverTint" Background="{DynamicResource ThemeAccent}" Opacity="0" CornerRadius="6" IsHitTestVisible="False">
-                <Border.CacheMode>
-                  <BitmapCache />
-                </Border.CacheMode>
-              </Border>
+              <Border x:Name="HoverTint" Background="{DynamicResource ThemeText}" Opacity="0" CornerRadius="6" IsHitTestVisible="False" />
               <ContentPresenter Margin="{TemplateBinding Padding}" />
             </Grid>
           </Border>
@@ -211,7 +200,7 @@
               <Trigger.EnterActions>
                 <BeginStoryboard>
                   <Storyboard Timeline.DesiredFrameRate="60">
-                    <DoubleAnimation Storyboard.TargetName="HoverTint" Storyboard.TargetProperty="Opacity" To="0.14" Duration="0:0:0.15" />
+                    <DoubleAnimation Storyboard.TargetName="HoverTint" Storyboard.TargetProperty="Opacity" To="0.08" Duration="0:0:0.15" />
                   </Storyboard>
                 </BeginStoryboard>
               </Trigger.EnterActions>
@@ -231,8 +220,8 @@
   <Style TargetType="TextBox">
     <Setter Property="FontFamily" Value="/FLICK;component/Assets/Fonts/#Inter" />
     <Setter Property="Foreground" Value="{DynamicResource ThemeText}" />
-    <Setter Property="Background" Value="{DynamicResource ThemeSurface}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource ThemeLine}" />
+    <Setter Property="Background" Value="{DynamicResource ThemeSecondary}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ThemeSecondary}" />
     <Setter Property="Padding" Value="8,5" />
     <Setter Property="CaretBrush" Value="{DynamicResource ThemeAccent}" />
     <Setter Property="Template">
@@ -240,11 +229,7 @@
         <ControlTemplate TargetType="TextBox">
           <Border x:Name="Field" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6">
             <Grid>
-              <Border x:Name="HoverTint" Background="{DynamicResource ThemeAccent}" Opacity="0" CornerRadius="6" IsHitTestVisible="False">
-                <Border.CacheMode>
-                  <BitmapCache />
-                </Border.CacheMode>
-              </Border>
+              <Border x:Name="HoverTint" Background="{DynamicResource ThemeText}" Opacity="0" CornerRadius="6" IsHitTestVisible="False" />
               <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" />
             </Grid>
           </Border>
@@ -253,7 +238,7 @@
               <Trigger.EnterActions>
                 <BeginStoryboard>
                   <Storyboard Timeline.DesiredFrameRate="60">
-                    <DoubleAnimation Storyboard.TargetName="HoverTint" Storyboard.TargetProperty="Opacity" To="0.14" Duration="0:0:0.15" />
+                    <DoubleAnimation Storyboard.TargetName="HoverTint" Storyboard.TargetProperty="Opacity" To="0.08" Duration="0:0:0.15" />
                   </Storyboard>
                 </BeginStoryboard>
               </Trigger.EnterActions>
@@ -266,7 +251,7 @@
               </Trigger.ExitActions>
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="Field" Property="BorderBrush" Value="{DynamicResource ThemeAccent}" />
+              <Setter TargetName="Field" Property="BorderBrush" Value="{DynamicResource ThemeAccentText}" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -283,11 +268,7 @@
         <ControlTemplate TargetType="CheckBox">
           <Border x:Name="Track" Background="{DynamicResource ThemeLine}" CornerRadius="6">
             <Grid>
-              <Border x:Name="HoverTint" Background="{DynamicResource ThemeAccent}" Opacity="0" CornerRadius="6" IsHitTestVisible="False">
-                <Border.CacheMode>
-                  <BitmapCache />
-                </Border.CacheMode>
-              </Border>
+              <Border x:Name="HoverTint" Background="{DynamicResource ThemeText}" Opacity="0" CornerRadius="6" IsHitTestVisible="False" />
               <Ellipse x:Name="Thumb" Fill="{DynamicResource ThemeMuted}" Width="16" Height="16" HorizontalAlignment="Left" Margin="2,0" />
             </Grid>
           </Border>
@@ -305,7 +286,7 @@
               <Trigger.EnterActions>
                 <BeginStoryboard>
                   <Storyboard Timeline.DesiredFrameRate="60">
-                    <DoubleAnimation Storyboard.TargetName="HoverTint" Storyboard.TargetProperty="Opacity" To="0.14" Duration="0:0:0.15" />
+                    <DoubleAnimation Storyboard.TargetName="HoverTint" Storyboard.TargetProperty="Opacity" To="0.08" Duration="0:0:0.15" />
                   </Storyboard>
                 </BeginStoryboard>
               </Trigger.EnterActions>
@@ -329,6 +310,22 @@
     <Setter Property="BorderBrush" Value="{DynamicResource ThemeLine}" />
     <Setter Property="Padding" Value="6" />
   </Style>
+  <!-- Small tool buttons. No animation clocks, because a full clip library shows hundreds of them. -->
+  <Style x:Key="ToolButton" TargetType="Button">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Margin" Value="3" />
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+      <Border x:Name="Face" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="6">
+        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" />
+      </Border>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Background" Value="{DynamicResource ThemeSecondary}" /></Trigger>
+        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource ThemeAccentText}" /></Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Face" Property="Opacity" Value="0.45" /></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style x:Key="DiscordButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
     <Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="#5865F2"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
@@ -350,23 +347,19 @@
             <ToggleButton Focusable="False" IsChecked="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}">
               <ToggleButton.Template>
                 <ControlTemplate TargetType="ToggleButton">
-                  <Border Background="{DynamicResource ThemeSurface}" BorderBrush="{DynamicResource ThemeLine}" BorderThickness="1" CornerRadius="6">
-                    <TextBlock Text="v" Foreground="{DynamicResource ThemeMuted}" HorizontalAlignment="Right" Margin="0,0,11,0" VerticalAlignment="Center" />
+                  <Border Background="{DynamicResource ThemeSecondary}" CornerRadius="6">
+                    <Path Data="M0,0 L4,4 L8,0" Stroke="{DynamicResource ThemeMuted}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Right" Margin="0,1,12,0" VerticalAlignment="Center" />
                   </Border>
                 </ControlTemplate>
               </ToggleButton.Template>
             </ToggleButton>
-            <Border x:Name="HoverTint" Background="{DynamicResource ThemeAccent}" Opacity="0" CornerRadius="6" IsHitTestVisible="False">
-              <Border.CacheMode>
-                <BitmapCache />
-              </Border.CacheMode>
-            </Border>
+            <Border x:Name="HoverTint" Background="{DynamicResource ThemeText}" Opacity="0" CornerRadius="6" IsHitTestVisible="False" />
             <DockPanel Margin="11,8,29,8" IsHitTestVisible="False" VerticalAlignment="Center">
               <TextBlock Text="{TemplateBinding SelectedValue}" Margin="0,0,9,0" DockPanel.Dock="Left" />
-              <TextBlock Text="{Binding SelectedItem.Parameters,RelativeSource={RelativeSource TemplatedParent}}" FontSize="10" Foreground="#5C6370" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding SelectedItem.Parameters,RelativeSource={RelativeSource TemplatedParent}}" FontSize="10" Foreground="{DynamicResource ThemeMuted}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             </DockPanel>
             <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False" PopupAnimation="None">
-              <Border Background="{DynamicResource ThemeSurface}" BorderBrush="{DynamicResource ThemeLine}" BorderThickness="1" CornerRadius="6" MinWidth="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="230">
+              <Border Background="{DynamicResource ThemePanel}" BorderBrush="{DynamicResource ThemeLine}" BorderThickness="1" CornerRadius="6" MinWidth="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="230">
                 <ScrollViewer>
                   <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
                 </ScrollViewer>
@@ -381,7 +374,7 @@
               <Trigger.EnterActions>
                 <BeginStoryboard>
                   <Storyboard Timeline.DesiredFrameRate="60">
-                    <DoubleAnimation Storyboard.TargetName="HoverTint" Storyboard.TargetProperty="Opacity" To="0.14" Duration="0:0:0.15" />
+                    <DoubleAnimation Storyboard.TargetName="HoverTint" Storyboard.TargetProperty="Opacity" To="0.08" Duration="0:0:0.15" />
                   </Storyboard>
                 </BeginStoryboard>
               </Trigger.EnterActions>

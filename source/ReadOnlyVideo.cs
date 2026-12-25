@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
-namespace Rewind;
+namespace Flick;
 internal static class ReadOnlyVideo
 {
     internal static string LocalFile(string path){string full=LocalPaths.Require(path);if(!File.Exists(full))throw new FileNotFoundException("The video was not found.",full);for(FileSystemInfo? item=new FileInfo(full);item is not null;item=item is FileInfo file?file.Directory:((DirectoryInfo)item).Parent)if((item.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException("Choose a local video without file or directory links.");return full;}

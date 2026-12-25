@@ -1,6 +1,6 @@
 using NAudio.Wave;
 
-namespace Rewind;
+namespace Flick;
 
 internal sealed class AudioInputChannels
 {
