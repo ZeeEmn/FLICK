@@ -47,8 +47,28 @@ internal static class DiscordConnect
             !hook.TryGetProperty("url",out var link)||DiscordShare.Parse(link.GetString()) is not {} webhook)
             throw new IOException("Discord didn't connect a channel. Try again.");
         string server=await ServerNameAsync(token.RootElement,hook,cancellation);
+        await CancelSignInAsync(token.RootElement,webhook,cancellation);
         return new DiscordChannel(server,webhook.AbsoluteUri,
             hook.TryGetProperty("channel_id",out var channel)?channel.GetString():null);
+    }
+
+    // The sign-in is only needed to connect, so it is ended at Discord right away. The channel link is separate
+    // and keeps working. Never fails the connection, because the channel is already connected by now.
+    private static async Task CancelSignInAsync(JsonElement token,Uri webhook,CancellationToken cancellation)
+    {
+        try
+        {
+            foreach(string kind in new[]{"refresh_token","access_token"})
+            {
+                if(!token.TryGetProperty(kind,out var value)||value.ValueKind!=JsonValueKind.String)continue;
+                using var form=new FormUrlEncodedContent(new Dictionary<string,string>{["client_id"]=ClientId,["token"]=value.GetString()!,["token_type_hint"]=kind});
+                using var response=await Client.PostAsync(ApiBase+"/oauth2/token/revoke",form,cancellation);
+                if(!response.IsSuccessStatusCode)PrivateLog.Write("discord.log",$"Ending the sign-in returned {(int)response.StatusCode}.");
+            }
+            using var check=await Client.GetAsync(new Uri(ApiBase+webhook.AbsolutePath["/api".Length..]),cancellation);
+            PrivateLog.Write("discord.log",check.IsSuccessStatusCode?"Sign-in ended; the channel link still works.":$"Sign-in ended, but the channel link returned {(int)check.StatusCode}.");
+        }
+        catch(Exception e) when(e is HttpRequestException or TaskCanceledException){PrivateLog.Write("discord.log","The sign-in could not be ended; it expires by itself.");}
     }
 
     private static async Task<string> WaitForCodeAsync(HttpListener listener,string state,CancellationToken cancellation)

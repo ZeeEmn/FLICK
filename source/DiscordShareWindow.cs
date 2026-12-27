@@ -32,7 +32,10 @@ internal sealed class DiscordShareWindow : Window
         sharing.Children.Add(Label("Send to",4));
         var channels=new ComboBox{DisplayMemberPath=nameof(DiscordChannel.Name)};sharing.Children.Add(channels);
         var links=new StackPanel{Orientation=Orientation.Horizontal};sharing.Children.Add(links);
-        var another=Quiet("Add another channel");var remove=Quiet("Remove channel");links.Children.Add(another);links.Children.Add(remove);
+        var another=Quiet("Add another");var reset=Quiet("Reset link");var remove=Quiet("Disconnect");
+        reset.ToolTip="Turns the old link off and connects again. Use it if anything appears in your channel that you didn't send.";
+        remove.ToolTip="FLICK stops posting here. Your Discord channel and its messages stay as they are.";
+        links.Children.Add(another);links.Children.Add(reset);links.Children.Add(remove);
         sharing.Children.Add(Label("Message (optional)"));
         var message=new TextBox{MaxLength=DiscordShare.MaximumMessage,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,Height=64,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};sharing.Children.Add(message);
         sharing.Children.Add(Label("Big clips are shrunk to fit Discord. Your original stays the same.",6));
@@ -74,7 +77,8 @@ internal sealed class DiscordShareWindow : Window
         Refresh(null);
         another.Click+=(_,_)=>Page(true);
         back.Click+=(_,_)=>Page(false);
-        keep.Click+=async(_,_)=>
+        keep.Click+=async(_,_)=>await ConnectAsync();
+        async Task ConnectAsync()
         {
             Busy(true);state.Text="Finish in your browser…";
             using(work=new CancellationTokenSource())
@@ -93,19 +97,23 @@ internal sealed class DiscordShareWindow : Window
                 catch(Exception e){Busy(false);state.Text="Couldn't connect to Discord. Try again.";PrivateLog.Write("discord.log","Connect failed: "+e.GetType().Name);}
             }
             work=null;
-        };
-        remove.Click+=async(_,_)=>
+        }
+        reset.Click+=async(_,_)=>{if(await DisconnectAsync())await ConnectAsync();};
+        remove.Click+=async(_,_)=>await DisconnectAsync();
+        // Turns the link off at Discord, then forgets it. True when it no longer works for anyone.
+        async Task<bool> DisconnectAsync()
         {
-            if(channels.SelectedItem is not DiscordChannel channel)return;
+            if(channels.SelectedItem is not DiscordChannel channel)return false;
             try
             {
-                Busy(true);state.Text="Removing…";
+                Busy(true);state.Text="Turning the link off…";
                 bool off=DiscordShare.Parse(channel.Url) is {} url&&await DiscordShare.RevokeAsync(url);
-                saved.Remove(channel);DiscordShare.Save(saved);Busy(false);Refresh(null);
-                state.Text=off?"Channel removed.":"Removed from FLICK, but Discord couldn't be reached. Delete the webhook in Discord too.";
+                if(!off){Busy(false);state.Text="Couldn't reach Discord, so the link is still on. Check your internet and try again.";return false;}
+                saved.Remove(channel);DiscordShare.Save(saved);Busy(false);Refresh(null);state.Text="Disconnected.";
+                return true;
             }
-            catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException){Busy(false);state.Text=e.Message;}
-        };
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException){Busy(false);state.Text=e.Message;return false;}
+        }
         send.Click+=async(_,_)=>
         {
             if(channels.SelectedItem is not DiscordChannel channel||DiscordShare.Parse(channel.Url) is not {} url)return;

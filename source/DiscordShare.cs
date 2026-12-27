@@ -70,6 +70,7 @@ internal static class DiscordShare
         string output=Path.Combine(folder,Path.GetFileNameWithoutExtension(input)+".mp4");
         try
         {
+            if(external)await ReadOnlyVideo.ProbeAsync(input,cancellation);
             if(new FileInfo(input).Length<limit)
             {
                 using var lease=external?null:await ClipFiles.AcquireAsync(input,cancellation);
@@ -104,7 +105,7 @@ internal static class DiscordShare
         try
         {
             using var response=await RequestAsync(new HttpRequestMessage(HttpMethod.Delete,webhook),cancellation);
-            return response.IsSuccessStatusCode||response.StatusCode==HttpStatusCode.NotFound;
+            return response.IsSuccessStatusCode||response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Unauthorized;
         }
         catch(IOException){return false;}
     }
@@ -133,7 +134,7 @@ internal static class DiscordShare
         if(response.IsSuccessStatusCode)return;
         throw new IOException(response.StatusCode switch
         {
-            HttpStatusCode.NotFound or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden=>"That link no longer works. Remove the channel and connect it again.",
+            HttpStatusCode.NotFound or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden=>"This channel's link no longer works. Click Reset link to connect it again.",
             HttpStatusCode.RequestEntityTooLarge=>"This clip is too big for that channel.",
             HttpStatusCode.TooManyRequests=>"Discord is busy. Wait a minute and try again.",
             _=>$"Discord had a problem (error {(int)response.StatusCode}). Try again later."
