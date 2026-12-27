@@ -16,7 +16,7 @@ internal static class DiscordConnect
     internal const string Redirect="http://127.0.0.1:47820/discord";
     internal static string ApiBase="https://discord.com/api";
     internal static Action<Uri> OpenBrowser=url=>Process.Start(new ProcessStartInfo(url.AbsoluteUri){UseShellExecute=true})?.Dispose();
-    private static readonly HttpClient Client=new(new SocketsHttpHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(30)};
+    private static readonly HttpClient Client=new(new SocketsHttpHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(30),MaxResponseContentBufferSize=1024*1024};
 
     private static string Base64Url(byte[] data)=>Convert.ToBase64String(data).TrimEnd('=').Replace('+','-').Replace('/','_');
 

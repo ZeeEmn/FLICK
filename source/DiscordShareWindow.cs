@@ -44,7 +44,7 @@ internal sealed class DiscordShareWindow : Window
         foreach(var button in new[]{back,close,keep,send})actions.Children.Add(button);
 
         CancellationTokenSource? work=null;
-        string? compressed=null;
+        string? prepared=null;
         var saved=DiscordShare.Load();
         void Page(bool connecting)
         {
@@ -75,19 +75,29 @@ internal sealed class DiscordShareWindow : Window
                 try
                 {
                     var entry=await DiscordConnect.ConnectAsync(work.Token);
+                    var replaced=saved.Where(c=>entry.ChannelId is not null&&c.ChannelId==entry.ChannelId).ToArray();
                     entry=DiscordShare.Add(saved,entry);DiscordShare.Save(saved);
+                    foreach(var old in replaced)if(old.Url!=entry.Url&&DiscordShare.Parse(old.Url) is {} unused)_=DiscordShare.RevokeAsync(unused);
                     Busy(false);Refresh(entry);state.Text="Connected. You can send your clip now.";Activate();
                 }
                 catch(OperationCanceledException){Busy(false);state.Text="Cancelled.";}
-                catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException){Busy(false);state.Text=e.Message;}
+                catch(IOException e){Busy(false);state.Text=e.Message;}
+                // Anything else, such as an answer in an unexpected shape, must not close FLICK.
+                catch(Exception e){Busy(false);state.Text="Couldn't connect to Discord. Try again.";PrivateLog.Write("discord.log","Connect failed: "+e.GetType().Name);}
             }
             work=null;
         };
-        remove.Click+=(_,_)=>
+        remove.Click+=async(_,_)=>
         {
             if(channels.SelectedItem is not DiscordChannel channel)return;
-            try{saved.Remove(channel);DiscordShare.Save(saved);Refresh(null);state.Text="Channel removed from FLICK.";}
-            catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException){state.Text=e.Message;}
+            try
+            {
+                Busy(true);state.Text="Removing…";
+                bool off=DiscordShare.Parse(channel.Url) is {} url&&await DiscordShare.RevokeAsync(url);
+                saved.Remove(channel);DiscordShare.Save(saved);Busy(false);Refresh(null);
+                state.Text=off?"Channel removed.":"Removed from FLICK, but Discord couldn't be reached. Delete the webhook in Discord too.";
+            }
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException){Busy(false);state.Text=e.Message;}
         };
         send.Click+=async(_,_)=>
         {
@@ -97,31 +107,27 @@ internal sealed class DiscordShareWindow : Window
             {
                 try
                 {
-                    string file=path;
-                    if(new FileInfo(path).Length>=DiscordExport.Limit)
-                    {
-                        if(compressed is null||!File.Exists(compressed))compressed=await DiscordExport.ExportAsync(path,null,new Progress<string>(_=>{if(work is not null)state.Text="Shrinking your clip to fit Discord…";}),work.Token,external:external);
-                        // Closed while compressing: nothing will upload the copy, so remove it now.
-                        if(!IsLoaded){File.Delete(compressed);return;}
-                        file=compressed;
-                    }
+                    state.Text="Getting your clip ready…";
+                    if(prepared is null||!File.Exists(prepared))prepared=await DiscordShare.PrepareAsync(path,external,new Progress<string>(_=>{if(work is not null)state.Text="Shrinking your clip to fit Discord…";}),work.Token);
+                    // Closed while preparing: nothing will upload the copy, so remove it now.
+                    if(!IsLoaded){DiscordShare.Discard(prepared);return;}
                     state.Text="Sending to "+channel.Name+"…";
-                    using var lease=external&&file==path?null:await ClipFiles.AcquireAsync(file,work.Token);
-                    await DiscordShare.SendAsync(url,file,message.Text,work.Token);
+                    await DiscordShare.SendAsync(url,prepared,message.Text,work.Token);
                     state.Text="Sent! Check "+channel.Name+" in Discord.";message.Clear();
                 }
                 catch(OperationCanceledException){state.Text="Cancelled. If it was almost done, check Discord before sending again.";}
                 catch(Exception e){state.Text=e.Message;PrivateLog.Write("discord.log","Send failed: "+e.GetType().Name);}
             }
             work=null;Busy(false);
+            if(!IsLoaded)DiscordShare.Discard(prepared);
         };
         close.Click+=(_,_)=>{if(work is {} active)active.Cancel();else Close();};
         PreviewKeyDown+=(_,e)=>{if(e.Key==System.Windows.Input.Key.Escape){if(work is {} active)active.Cancel();else Close();e.Handled=true;}};
         Closed+=(_,_)=>
         {
             work?.Cancel();
-            // The compressed copy exists only to be uploaded.
-            if(compressed is not null)try{File.Delete(compressed);}catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+            // The prepared copy exists only to be uploaded. A send still running removes it when it stops.
+            if(work is null)DiscordShare.Discard(prepared);
         };
     }
 }

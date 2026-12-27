@@ -20,7 +20,7 @@ internal static class DiscordShare
     internal const int MaximumMessage=2000;
     internal static string? StoreOverride;
     private static string Store=>StoreOverride??Path.Combine(ReplayEngine.DataFolder,"discord.bin");
-    private static readonly HttpClient Client=new(new SocketsHttpHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromMinutes(5)};
+    private static readonly HttpClient Client=new(new SocketsHttpHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromMinutes(5),MaxResponseContentBufferSize=1024*1024};
 
     internal static Uri? Parse(string? text)
     {
@@ -56,6 +56,54 @@ internal static class DiscordShare
         byte[] data=ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(channels),null,DataProtectionScope.CurrentUser);
         File.WriteAllBytes(Store+".tmp",data);
         File.Move(Store+".tmp",Store,true);
+    }
+
+    // Writes the copy that gets uploaded into a private temporary folder. A saved clip also holds the microphone
+    // and desktop audio as separate tracks, so only the first (mixed) track and no file details are sent.
+    internal static async Task<string> PrepareAsync(string input,bool external,IProgress<string>? progress,CancellationToken cancellation,long limit=DiscordExport.Limit)
+    {
+        string folder=Path.Combine(Path.GetTempPath(),"FLICK-discord-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        string output=Path.Combine(folder,Path.GetFileNameWithoutExtension(input)+".mp4");
+        try
+        {
+            if(new FileInfo(input).Length<limit)
+            {
+                using var lease=external?null:await ClipFiles.AcquireAsync(input,cancellation);
+                try
+                {
+                    await ReplayEngine.RunToolAsync("ffmpeg",["-v","error","-nostdin","-i",input,"-map","0:v:0","-map","0:a:0?","-c","copy",
+                        "-map_metadata","-1","-map_chapters","-1","-movflags","+faststart",output],TimeSpan.FromMinutes(2),cancellation);
+                    if(new FileInfo(output).Length<limit)return output;
+                }
+                // Some video formats cannot be copied into MP4; convert those below.
+                catch(IOException) when(external){}
+                File.Delete(output);
+            }
+            string compressed=await DiscordExport.ExportAsync(input,null,progress,cancellation,limit,external:external);
+            try{File.Move(compressed,output);}
+            finally{if(File.Exists(compressed))File.Delete(compressed);}
+            return output;
+        }
+        catch{Discard(output);throw;}
+    }
+
+    internal static void Discard(string? prepared)
+    {
+        if(prepared is null)return;
+        try{File.Delete(prepared);Directory.Delete(Path.GetDirectoryName(prepared)!);}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+    }
+
+    // Turns the link off at Discord, so a copy of it can no longer post. True when it no longer works.
+    internal static async Task<bool> RevokeAsync(Uri webhook,CancellationToken cancellation=default)
+    {
+        try
+        {
+            using var response=await RequestAsync(new HttpRequestMessage(HttpMethod.Delete,webhook),cancellation);
+            return response.IsSuccessStatusCode||response.StatusCode==HttpStatusCode.NotFound;
+        }
+        catch(IOException){return false;}
     }
 
     internal static async Task SendAsync(Uri webhook,string file,string message,CancellationToken cancellation)
