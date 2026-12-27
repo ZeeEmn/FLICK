@@ -24,11 +24,9 @@ internal sealed class DiscordShareWindow : Window
 
         // Shown until a channel is connected, or when adding another one.
         var setup=new StackPanel();body.Children.Add(setup);
-        setup.Children.Add(Heading("Connect a Discord channel"));
-        setup.Children.Add(Label("Your browser opens Discord. Pick a server and a channel, then click Authorize.",0));
-        setup.Children.Add(Label("Nickname (optional), like #clips"));
-        var name=new TextBox{MaxLength=60};setup.Children.Add(name);
-        setup.Children.Add(Label("FLICK can post in the channel you pick and see your server names. It can't read your messages.",8));
+        setup.Children.Add(Heading("Connect Discord"));
+        setup.Children.Add(Label("FLICK wants to open your browser to connect a channel. Pick a server and a channel there, then click Authorize.",4));
+        setup.Children.Add(Label("FLICK can post in that channel and see your server names. It can't read your messages.",4));
 
         var sharing=new StackPanel();body.Children.Add(sharing);
         sharing.Children.Add(Label("Send to",4));
@@ -76,9 +74,9 @@ internal sealed class DiscordShareWindow : Window
             {
                 try
                 {
-                    var entry=await DiscordConnect.ConnectAsync(name.Text,work.Token);
+                    var entry=await DiscordConnect.ConnectAsync(work.Token);
                     entry=DiscordShare.Add(saved,entry);DiscordShare.Save(saved);
-                    name.Clear();Busy(false);Refresh(entry);state.Text="Connected. You can send your clip now.";Activate();
+                    Busy(false);Refresh(entry);state.Text="Connected. You can send your clip now.";Activate();
                 }
                 catch(OperationCanceledException){Busy(false);state.Text="Cancelled.";}
                 catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException){Busy(false);state.Text=e.Message;}

@@ -20,7 +20,7 @@ internal static class DiscordConnect
 
     private static string Base64Url(byte[] data)=>Convert.ToBase64String(data).TrimEnd('=').Replace('+','-').Replace('/','_');
 
-    internal static async Task<DiscordChannel> ConnectAsync(string nickname,CancellationToken cancellation)
+    internal static async Task<DiscordChannel> ConnectAsync(CancellationToken cancellation)
     {
         string state=Base64Url(RandomNumberGenerator.GetBytes(24));
         string verifier=Base64Url(RandomNumberGenerator.GetBytes(48));
@@ -47,8 +47,7 @@ internal static class DiscordConnect
             !hook.TryGetProperty("url",out var link)||DiscordShare.Parse(link.GetString()) is not {} webhook)
             throw new IOException("Discord didn't connect a channel. Try again.");
         string server=await ServerNameAsync(token.RootElement,hook,cancellation);
-        nickname=nickname.Trim();
-        return new DiscordChannel(nickname.Length==0?server:server+" · "+nickname,webhook.AbsoluteUri,
+        return new DiscordChannel(server,webhook.AbsoluteUri,
             hook.TryGetProperty("channel_id",out var channel)?channel.GetString():null);
     }
 
