@@ -1,10 +1,10 @@
-# FLICK V1.4
+# FLICK V1.5
 
 **Save the moment. Keep playing.**
 
-### [Download FLICK for Windows (.msi)](https://github.com/ZeeEmn/FLICK/releases/download/v1.4.0/FLICK-V1.4-Setup.msi)
+### [Download FLICK for Windows (.msi)](https://github.com/ZeeEmn/FLICK/releases/download/v1.5.0/FLICK-V1.5-Setup.msi)
 
-[Portable ZIP](https://github.com/ZeeEmn/FLICK/releases/download/v1.4.0/FLICK-V1.4-Portable.zip) | [All release files](https://github.com/ZeeEmn/FLICK/releases/latest)
+[Portable ZIP](https://github.com/ZeeEmn/FLICK/releases/download/v1.5.0/FLICK-V1.5-Portable.zip) | [All release files](https://github.com/ZeeEmn/FLICK/releases/latest)
 
 FLICK is a free, open-source instant-replay recorder for Windows. It runs in the
 background, ready to save recent gameplay with a shortcut. Record locally, capture
@@ -26,7 +26,8 @@ needed to use FLICK.
 - **Separate audio tracks:** record desktop audio and microphone independently, with additional device endpoints available in the mixer.
 - **Built-in clip library:** cached thumbnails, clip renaming, fullscreen playback and a multi-segment editor with crop and resize controls.
 - **Screenshots:** capture your selected display at full resolution with Alt + 0.
-- **Discord compression:** create a smaller copy of a clip for sharing.
+- **Send to Discord:** connect a channel once, then send clips straight from FLICK. Large clips are shrunk to fit.
+- **Quick clip:** save just the last 30 seconds with Alt + F9.
 - **Windows 11 capture beta:** opt into Windows Graphics Capture in Settings. DXGI remains the default.
 - **Quick sidebar:** access recording controls with Alt + Z.
 - **Make it yours:** configurable shortcuts, accent colours, themes, storage location, and an optional corner status HUD.
@@ -46,9 +47,9 @@ Get the latest version from [GitHub Releases](https://github.com/ZeeEmn/FLICK/re
 
 | Download | How to use it |
 | --- | --- |
-| **FLICK-V1.4-Setup.msi** | Run the setup wizard. The required runtime is included. |
-| **FLICK-V1.4-Portable.zip** | Extract the entire folder and open FLICK.exe. Keep the included files together. |
-| **FLICK-V1.4-Source.zip** | Application source, dependency sources, and build instructions. |
+| **FLICK-V1.5-Setup.msi** | Run the setup wizard. The required runtime is included. |
+| **FLICK-V1.5-Portable.zip** | Extract the entire folder and open FLICK.exe. Keep the included files together. |
+| **FLICK-V1.5-Source.zip** | Application source, dependency sources, and build instructions. |
 
 The installer is unsigned, so Windows may display an unknown-publisher warning.
 For manual installs, exit any existing FLICK tray instance before running setup. From V1.2 onward, **Check for updates** can download and verify an available installer inside FLICK.
@@ -104,22 +105,34 @@ Click a clip thumbnail to watch it. Use the timeline to split, remove, restore,
 and merge segments. Crop a single segment or resize the export with a platform
 preset or custom dimensions. Save a new copy or overwrite the original.
 
-**Compress for Discord** creates a smaller copy under 10 MB (with a 9.9 MB size budget).
-Longer clips may need lower export quality to fit; your original stays unchanged.
 **Open Clips Folder** opens your saved files. The trash icon permanently deletes
 the selected clip.
 
-![Open Clips Folder and Compress for Discord controls](docs/images/discord-compression.png)
+### Send to Discord
+
+Click the Discord icon on a clip, then **Connect Discord**. Your browser opens
+Discord, where you pick a server and channel. You need permission to manage
+webhooks there. After that, choose the channel, add a message if you like, and
+press **Send**.
+
+Clips over 10 MB are shrunk first, so longer clips lose some quality. Your
+original stays unchanged. Only the mixed audio is sent, never the separate
+microphone track.
+
+**Something appeared in your channel that you didn't send?** Click **Reset link**
+in the same window. The old link stops working straight away and FLICK connects
+again with a new one. Your channel, server and messages are not affected.
 
 ## Local first, from recording to editing
 
 - **Zero cloud dependency:** recording, screenshots, playback, and editing work offline.
-- **No accounts:** no registration, sign-in, or account linking.
+- **No FLICK account:** no registration or sign-in. Connecting Discord is optional.
 - **No subscriptions:** no recurring fee or cloud-storage plan required.
 - **Local files:** clips save directly to your chosen folder, ready to open, copy, or share yourself.
 
-Your recordings, screenshots, and preferences stay on your computer. FLICK does
-not upload them. Settings and preview caches live under **%LOCALAPPDATA%/FLICK**;
+Your recordings, screenshots, and preferences stay on your computer. FLICK only
+uploads a clip when you press **Send** in the Discord window. The channel link is
+stored encrypted for your Windows account. Settings and preview caches live under **%LOCALAPPDATA%/FLICK**;
 uninstalling preserves your clips and preferences.
 
 New clips receive a background decode check. Unreadable files are moved to
@@ -129,9 +142,10 @@ New clips receive a background decode check. Unreadable files are moved to
 
 ## Updates
 
-FLICK checks GitHub once when launched. You can also use **Check for updates** at
-the bottom-left of Home. Checks run in the background with a four-second timeout
-and no periodic polling. GitHub receives ordinary connection metadata and the app
+FLICK checks GitHub when launched and every 30 minutes after that. When there is an
+update, you get a silent notification and **Update available** lights up at the
+bottom-left of Home, where you can also check yourself. Checks run in the background
+with a four-second timeout. GitHub receives ordinary connection metadata and the app
 version; FLICK does not download or install updates automatically.
 
 To update in FLICK, choose **Check for updates**, download the installer, and choose **Install update**. For a manual update, exit FLICK from the tray before running the new MSI.

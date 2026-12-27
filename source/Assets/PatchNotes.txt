@@ -1,47 +1,34 @@
-# Patch Notes V1.4:
+# Patch Notes V1.5:
 
 ## New:
 
-### Background Edit Saves
-Save as New File and Overwrite Current File close the editor and show progress in Clips. New exports get a placeholder card. Select Cancel beside the progress bar to stop an export before it finishes. Overwrite still validates the entire video and audio before replacing the original.
+### Send To Discord
+Connect a channel once, then send clips straight from FLICK with a message. Clips over 10 MB are shrunk to fit, and your original stays unchanged. Only the mixed audio is sent. This replaces Compress for Discord.
 
-### A New Look
-FLICK's red now sits on deep navy, with cleaner panels and fewer lines. To keep the black look, choose Pure Dark Onyx in Settings, under Appearance.
+### Quick Clip
+Press Alt + F9 to save just the last 30 seconds. Change the shortcut, the length, or turn it off in Settings, under Shortcuts.
+
+### New Clip Preview
+A cleaner player with a scrubber that moves as fast as your screen refreshes. Space plays and pauses, M mutes, and the left and right arrows skip five seconds.
 
 ## Bug Fixes:
 
-### Replay Keeps Running When Games Change Display Mode
-FLICK now reconnects inside the running recorder when a game switches display mode, instead of restarting it and losing your replay history. Repeated failures wait longer between attempts.
+### Sound Follows Your Headset
+Clips keep their sound when you switch speakers or headset, and your microphone comes back after being unplugged.
 
-### Clips Can No Longer Be Hours Old
-FLICK now notices when the recorder freezes and restarts it. If there is no recent footage, it tells you instead of saving an old clip.
+### No More Black Screenshots
+Screenshots now use the same source as your clips. If a screen still comes out black, FLICK tells you instead of saving it.
 
-### Up-To-Date Clips On Quiet Screens
-On NVIDIA, a clip saved while little was moving on screen could end well before you pressed the shortcut. Footage is now ready every two seconds.
-
-### Recording Recovers After A Long Idle
-After more than half an hour without a screen change, the recording clock could stop, which broke new clips and could make memory use keep growing. FLICK now starts a fresh recording when the screen comes back.
-
-### FLICK Records Why It Closed
-Errors and exits are written to crash.log in the FLICK data folder, on your computer only. A single interface error no longer closes FLICK.
+### Preview Volume Slider
+The slider can be dragged from anywhere. Clicking beside the dot no longer jumps to silent or full volume.
 
 ## QOL Changes:
 
-### Smoother Sidebar In Demanding Games
-The sidebar no longer uses a transparent window, so it stays smooth when a game keeps the GPU full.
+### Faster Shrinking
+Shrinking a two-minute clip took 21 seconds instead of 86 in our test on one PC with an RTX 2070 SUPER.
 
-### Faster FLICK It Saves
-Replay saves use faster AAC encoding. Your individual audio tracks and the default stereo mix stay in the saved clip. The background check of a new clip now decodes keyframes and audio instead of every frame.
+### Update Alerts
+FLICK quietly checks for updates every 30 minutes. When there is one, you get a silent notification and a red Update available button.
 
-### Faster Editor Saves
-Eligible trims and exports at the original size copy the encoded video and audio without re-encoding. Edits that need re-encoding keep their separate audio tracks and create the playback mix in the same export pass.
-Re-encoded edits use your graphics card when it supports it.
-
-### No More RAM Limit, And Less RAM Used
-FLICK always keeps the replay length you choose. Replays use less memory, and it is returned to Windows as soon as recording stops.
-
-### Faster Navigation
-Switching between Capture, Clips and Settings is much faster, and Clips keeps your scroll position.
-
-### Clearer Interface
-Capture controls are grouped, the save button shows its shortcut, and clips have readable titles and file sizes. Deleting a clip now asks for a second click.
+### Refreshed Buttons
+FLICK It, Pause and the main tabs have clear icons.
