@@ -49,13 +49,6 @@ internal static class DiscordShare
         File.Move(Store+".tmp",Store,true);
     }
 
-    // Asks Discord whether the webhook exists before it is saved.
-    internal static async Task CheckAsync(Uri webhook,CancellationToken cancellation)
-    {
-        using var response=await RequestAsync(new HttpRequestMessage(HttpMethod.Get,webhook),cancellation);
-        ThrowIfFailed(response);
-    }
-
     internal static async Task SendAsync(Uri webhook,string file,string message,CancellationToken cancellation)
     {
         // An empty "parse" list stops a typed @everyone from pinging the whole server.

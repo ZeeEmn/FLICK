@@ -25,14 +25,10 @@ internal sealed class DiscordShareWindow : Window
         // Shown until a channel is connected, or when adding another one.
         var setup=new StackPanel();body.Children.Add(setup);
         setup.Children.Add(Heading("Connect a Discord channel"));
-        setup.Children.Add(Label("You only do this once for each channel.",0));
-        foreach(string step in new[]{"1.  In Discord, click the gear next to the channel.","2.  Open Integrations, then Webhooks, then New Webhook.","3.  Click Copy Webhook URL and paste it below."})
-            setup.Children.Add(new TextBlock{Text=step,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,0)});
-        setup.Children.Add(Label("Paste the link here"));
-        var link=new PasswordBox{MaxLength=300,Padding=new Thickness(8,8,8,8),Background=ThemePalette.Secondary,Foreground=ThemePalette.Foreground,BorderBrush=ThemePalette.Divider};setup.Children.Add(link);
-        setup.Children.Add(Label("Keep it private. Anyone with this link can post in your channel.",4));
-        setup.Children.Add(Label("Give it a name, like Friends #clips"));
-        var name=new TextBox{MaxLength=80};setup.Children.Add(name);
+        setup.Children.Add(Label("Your browser opens Discord. Pick a server and a channel, then click Authorize.",0));
+        setup.Children.Add(Label("Nickname (optional), like #clips"));
+        var name=new TextBox{MaxLength=60};setup.Children.Add(name);
+        setup.Children.Add(Label("FLICK can post in the channel you pick and see your server names. It can't read your messages.",8));
 
         var sharing=new StackPanel();body.Children.Add(sharing);
         sharing.Children.Add(Label("Send to",4));
@@ -46,7 +42,7 @@ internal sealed class DiscordShareWindow : Window
         body.Children.Add(new TextBlock{Text=Path.GetFileName(path),Foreground=ThemePalette.Muted,FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis,Margin=new Thickness(0,8,0,0)});
         var state=Label("",8);state.Foreground=ThemePalette.Foreground;body.Children.Add(state);
         var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,8,0,0)};body.Children.Add(actions);
-        var back=new Button{Content="Back"};var close=new Button{Content="Close"};var keep=new Button{Content="Connect"};var send=new Button{Content="Send"};
+        var back=new Button{Content="Back"};var close=new Button{Content="Close"};var keep=new Button{Content="Connect Discord"};var send=new Button{Content="Send"};
         foreach(var button in new[]{back,close,keep,send})actions.Children.Add(button);
 
         CancellationTokenSource? work=null;
@@ -75,18 +71,15 @@ internal sealed class DiscordShareWindow : Window
         back.Click+=(_,_)=>Page(false);
         keep.Click+=async(_,_)=>
         {
-            string label=name.Text.Trim();var url=DiscordShare.Parse(link.Password);
-            if(url is null){state.Text="That is not the right link. In Discord, use Copy Webhook URL and paste it again.";return;}
-            if(label.Length==0){state.Text="Give the channel a name so you can find it later.";return;}
-            Busy(true);state.Text="Connecting…";
+            Busy(true);state.Text="Finish in your browser…";
             using(work=new CancellationTokenSource())
             {
                 try
                 {
-                    await DiscordShare.CheckAsync(url,work.Token);
-                    var entry=new DiscordChannel(label,url.ToString());
-                    saved.RemoveAll(c=>c.Url==entry.Url||string.Equals(c.Name,label,StringComparison.OrdinalIgnoreCase));saved.Add(entry);DiscordShare.Save(saved);
-                    name.Clear();link.Clear();Busy(false);Refresh(entry);state.Text="Connected. You can send your clip now.";
+                    var entry=await DiscordConnect.ConnectAsync(name.Text,work.Token);
+                    // Connecting the same place twice gives a new webhook under the same label.
+                    saved.RemoveAll(c=>string.Equals(c.Name,entry.Name,StringComparison.OrdinalIgnoreCase));saved.Add(entry);DiscordShare.Save(saved);
+                    name.Clear();Busy(false);Refresh(entry);state.Text="Connected. You can send your clip now.";Activate();
                 }
                 catch(OperationCanceledException){Busy(false);state.Text="Cancelled.";}
                 catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException){Busy(false);state.Text=e.Message;}
