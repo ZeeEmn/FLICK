@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 
 namespace Flick;
 
-internal sealed record DiscordChannel(string Name,string Url)
+internal sealed record DiscordChannel(string Name,string Url,string? ChannelId=null)
 {
     // Lists and logs show this, so it must never include the secret URL.
     public override string ToString()=>Name;
@@ -39,6 +39,15 @@ internal static class DiscordShare
             return (JsonSerializer.Deserialize<List<DiscordChannel>>(plain)??new()).Where(c=>c is not null&&!string.IsNullOrWhiteSpace(c.Name)&&Parse(c.Url) is not null).ToList();
         }
         catch(Exception e) when(e is IOException or UnauthorizedAccessException or CryptographicException or JsonException){PrivateLog.Write("discord.log","Saved channels could not be read.");return new();}
+    }
+
+    // Connecting a channel again replaces it. A different channel with the same label gets a number.
+    internal static DiscordChannel Add(List<DiscordChannel> channels,DiscordChannel entry)
+    {
+        if(entry.ChannelId is not null)channels.RemoveAll(c=>c.ChannelId==entry.ChannelId);
+        string label=entry.Name;
+        for(int n=2;channels.Any(c=>string.Equals(c.Name,label,StringComparison.OrdinalIgnoreCase));n++)label=entry.Name+" ("+n+")";
+        entry=entry with{Name=label};channels.Add(entry);return entry;
     }
 
     internal static void Save(IReadOnlyList<DiscordChannel> channels)

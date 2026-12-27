@@ -48,7 +48,8 @@ internal static class DiscordConnect
             throw new IOException("Discord didn't connect a channel. Try again.");
         string server=await ServerNameAsync(token.RootElement,hook,cancellation);
         nickname=nickname.Trim();
-        return new DiscordChannel(nickname.Length==0?server:server+" · "+nickname,webhook.AbsoluteUri);
+        return new DiscordChannel(nickname.Length==0?server:server+" · "+nickname,webhook.AbsoluteUri,
+            hook.TryGetProperty("channel_id",out var channel)?channel.GetString():null);
     }
 
     private static async Task<string> WaitForCodeAsync(HttpListener listener,string state,CancellationToken cancellation)

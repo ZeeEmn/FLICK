@@ -77,8 +77,7 @@ internal sealed class DiscordShareWindow : Window
                 try
                 {
                     var entry=await DiscordConnect.ConnectAsync(name.Text,work.Token);
-                    // Connecting the same place twice gives a new webhook under the same label.
-                    saved.RemoveAll(c=>string.Equals(c.Name,entry.Name,StringComparison.OrdinalIgnoreCase));saved.Add(entry);DiscordShare.Save(saved);
+                    entry=DiscordShare.Add(saved,entry);DiscordShare.Save(saved);
                     name.Clear();Busy(false);Refresh(entry);state.Text="Connected. You can send your clip now.";Activate();
                 }
                 catch(OperationCanceledException){Busy(false);state.Text="Cancelled.";}
