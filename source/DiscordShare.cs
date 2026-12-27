@@ -71,7 +71,7 @@ internal static class DiscordShare
     private static async Task<HttpResponseMessage> RequestAsync(HttpRequestMessage request,CancellationToken cancellation)
     {
         try{using(request)return await Client.SendAsync(request,cancellation);}
-        catch(HttpRequestException){throw new IOException("Could not reach Discord. Check your connection and try again.");}
+        catch(HttpRequestException){throw new IOException("Couldn't reach Discord. Check your internet and try again.");}
         catch(OperationCanceledException) when(!cancellation.IsCancellationRequested){throw new IOException("Discord took too long to answer. Check the channel before sending again.");}
     }
 
@@ -80,10 +80,10 @@ internal static class DiscordShare
         if(response.IsSuccessStatusCode)return;
         throw new IOException(response.StatusCode switch
         {
-            HttpStatusCode.NotFound or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden=>"Discord rejected this webhook. It may have been deleted. Remove the channel and add it again.",
-            HttpStatusCode.RequestEntityTooLarge=>"Discord says the file is too large for this channel.",
-            HttpStatusCode.TooManyRequests=>"Discord is rate limiting this webhook. Wait a minute and try again.",
-            _=>$"Discord returned error {(int)response.StatusCode}. Try again later."
+            HttpStatusCode.NotFound or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden=>"That link no longer works. Remove the channel and connect it again.",
+            HttpStatusCode.RequestEntityTooLarge=>"This clip is too big for that channel.",
+            HttpStatusCode.TooManyRequests=>"Discord is busy. Wait a minute and try again.",
+            _=>$"Discord had a problem (error {(int)response.StatusCode}). Try again later."
         });
     }
 }
