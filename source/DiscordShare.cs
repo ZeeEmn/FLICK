@@ -62,6 +62,9 @@ internal static class DiscordShare
     // and desktop audio as separate tracks, so only the first (mixed) track and no file details are sent.
     internal static async Task<string> PrepareAsync(string input,bool external,IProgress<string>? progress,CancellationToken cancellation,long limit=DiscordExport.Limit)
     {
+        // Copies left behind if FLICK was closed in the middle of a send.
+        foreach(string old in Directory.EnumerateDirectories(Path.GetTempPath(),"FLICK-discord-*"))
+            try{if(Directory.GetCreationTimeUtc(old)<DateTime.UtcNow.AddDays(-1))Directory.Delete(old,true);}catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
         string folder=Path.Combine(Path.GetTempPath(),"FLICK-discord-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         string output=Path.Combine(folder,Path.GetFileNameWithoutExtension(input)+".mp4");

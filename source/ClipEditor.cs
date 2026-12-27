@@ -23,7 +23,7 @@ internal sealed class ClipEditor : Grid
     private readonly Grid content=new(){Margin=new Thickness(24)};
     private readonly FrameworkElement header,fileLabel;
     private readonly Button fullscreenButton=new();
-    private readonly TextBlock range=new(),message=new(){TextWrapping=TextWrapping.Wrap,Foreground=ThemePalette.Muted};
+    private readonly TextBlock range=new(),total=new(),message=new(){TextWrapping=TextWrapping.Wrap,Foreground=ThemePalette.Muted};
     private readonly StackPanel trimArea=new();
     private readonly WrapPanel actions=new();
     private readonly StackPanel audioTracks=new();
@@ -61,20 +61,27 @@ internal sealed class ClipEditor : Grid
         cropOverlay.Changed+=editPanel.SetCrop;
         Focusable=true;
         System.Windows.Documents.TextElement.SetFontFamily(this,Typography.Inter);Background=ThemePalette.Surface;
-        for(int i=0;i<8;i++)content.RowDefinitions.Add(new(){Height=i==2?new GridLength(1,GridUnitType.Star):GridLength.Auto});Children.Add(content);
-        var heading=new DockPanel();var cancel=Button("X",Dismiss);cancel.ToolTip="Close preview";DockPanel.SetDock(cancel,Dock.Right);heading.Children.Add(cancel);
-        var headingText=new TextBlock{Text=trimming?"Edit Video":"Clip preview",FontSize=22,FontWeight=FontWeights.SemiBold,Foreground=ThemePalette.Foreground};
+        for(int i=0;i<9;i++)content.RowDefinitions.Add(new(){Height=i==2?new GridLength(1,GridUnitType.Star):GridLength.Auto});Children.Add(content);
+        var heading=new DockPanel();var cancel=new Button{Width=38,Height=38,Padding=new Thickness(0),Content=Glyph.Icon("M6,6 L18,18 M18,6 L6,18",13)};
+        AutomationProperties.SetName(cancel,"Close preview");cancel.ToolTip="Close preview";cancel.Click+=(_,_)=>Dismiss();DockPanel.SetDock(cancel,Dock.Right);heading.Children.Add(cancel);
+        var headingText=new TextBlock{Text=trimming?"Edit Video":"Clip preview",FontSize=20,FontWeight=FontWeights.Bold,Foreground=ThemePalette.Foreground,VerticalAlignment=VerticalAlignment.Center};
         heading.Children.Add(headingText);header=heading;content.Children.Add(header);
-        fileLabel=new TextBlock{Text=Path.GetFileName(path),Foreground=ThemePalette.Muted,TextTrimming=TextTrimming.CharacterEllipsis,Margin=new Thickness(0,10,0,12)};
+        fileLabel=new TextBlock{Text=Shell.ClipTitle(path)+"  ·  "+File.GetLastWriteTime(path).ToString("dd MMM"),ToolTip=Path.GetFileName(path),Foreground=ThemePalette.Muted,TextTrimming=TextTrimming.CharacterEllipsis,Margin=new Thickness(0,0,0,12)};
         content.Children.Add(fileLabel);
         videoCanvas.Children.Add(video);mediaHost.Children.Add(videoCanvas);
         SetZIndex(cropOverlay,1);mediaHost.Children.Add(cropOverlay);content.Children.Add(mediaHost);
-        mediaHost.SizeChanged+=(_,_)=>ApplyFraming();
-        var controls=new Grid{Margin=new Thickness(0,10,0,0)};
+        mediaHost.SizeChanged+=(_,_)=>{RoundVideo();ApplyFraming();};
+        // Volume on the left, transport in the middle, view actions on the right.
+        var controls=new Grid{Margin=new Thickness(0,4,0,0)};
         controls.ColumnDefinitions.Add(new());
         controls.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
-        var playback=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
-        controls.Children.Add(playback);
+        controls.ColumnDefinitions.Add(new());
+        var playback=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+        SetColumn(playback,1);controls.Children.Add(playback);
+        play.Tag=Accented;play.SetResourceReference(StyleProperty,"PlayButton");play.Margin=new Thickness(8,0,8,0);
+        play.Effect=new System.Windows.Media.Effects.DropShadowEffect{Color=ThemePalette.Accent.Color,BlurRadius=20,ShadowDepth=2,Opacity=.6};
+        static Button Tool(Button button){button.SetResourceReference(StyleProperty,"ToolButton");button.Foreground=ThemePalette.Foreground;button.Padding=new Thickness(11,9,11,9);button.VerticalAlignment=VerticalAlignment.Center;return button;}
+        Tool(previousClip);Tool(nextClip);Tool(mute);
         SetPlayIcon();
         SetIcon(nextClip,"M4,3 L4,17 L14,10 Z M16,3 L16,17 L18,17 L18,3 Z","Next clip");
         play.Click+=(_,_)=>TogglePlayback();
@@ -83,30 +90,34 @@ internal sealed class ClipEditor : Grid
         previousClip.IsEnabled=previous is not null;
         previousClip.Click+=(_,_)=>{if(!closed)previous?.Invoke(previewVolume.Value,this.muted);};
         playback.Children.Add(previousClip);
-        playback.Children.Add(Button("−5s",()=>SeekRelative(-5)));
+        playback.Children.Add(Tool(Button("−5s",()=>SeekRelative(-5))));
         playback.Children.Add(play);
-        playback.Children.Add(Button("+5s",()=>SeekRelative(5)));
+        playback.Children.Add(Tool(Button("+5s",()=>SeekRelative(5))));
         nextClip.IsEnabled=next is not null;
         nextClip.ToolTip=next is null?"Last clip in the gallery":"Play the next clip in gallery order";
         nextClip.Click+=(_,_)=>{if(!closed)next?.Invoke(previewVolume.Value,this.muted);};
         playback.Children.Add(nextClip);
-        range.Foreground=ThemePalette.Foreground;range.VerticalAlignment=VerticalAlignment.Center;range.Margin=new Thickness(10,0,14,0);playback.Children.Add(range);
-        var volumeControls=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,10,0)};
+        var times=new DockPanel{Margin=new Thickness(2,0,2,0)};
+        foreach(var time in new[]{range,total}){time.Foreground=ThemePalette.Muted;time.FontSize=12;}
+        DockPanel.SetDock(total,Dock.Right);times.Children.Add(total);times.Children.Add(range);
+        var volumeControls=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Left};
         RefreshMuteIcon();
         mute.Click+=(_,_)=>ToggleMute();
         volumeControls.Children.Add(mute);
         System.Windows.Automation.AutomationProperties.SetName(previewVolume,"Playback volume");
-        previewVolume.Value=volume;previewVolume.ValueChanged+=(_,_)=>ApplyPreviewVolume();
-        volumeControls.Children.Add(previewVolume);playback.Children.Add(volumeControls);
+        previewVolume.Value=volume;SliderDrag.Attach(previewVolume,14);previewVolume.Height=36;
+        // Turning the volume up is a clear request to hear it.
+        previewVolume.ValueChanged+=(_,e)=>{if(this.muted&&e.NewValue>e.OldValue){this.muted=false;RefreshMuteIcon();}ApplyPreviewVolume();};
+        volumeControls.Children.Add(previewVolume);controls.Children.Add(volumeControls);
         edit.HorizontalAlignment=HorizontalAlignment.Right;edit.VerticalAlignment=VerticalAlignment.Center;
         edit.FontWeight=FontWeights.SemiBold;
         edit.Click+=(_,_)=>{
             this.trimming=!this.trimming;
             headingText.Text=this.trimming?"Edit Video":"Clip preview";
             if(!this.trimming)editPanel.StopCrop();
-            Update();
+            RoundVideo();Update();
         };
-        var viewerActions=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+        var viewerActions=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Right};
         viewerActions.Children.Add(edit);
         if(toggleFullscreen is not null)
         {
@@ -114,9 +125,10 @@ internal sealed class ClipEditor : Grid
             viewerActions.Children.Add(fullscreenButton);
             SetFullscreenIcon();
         }
-        SetColumn(viewerActions,1);
+        SetColumn(viewerActions,2);
         controls.Children.Add(viewerActions);
-        content.Children.Add(controls);content.Children.Add(timeline);
+        timeline.SetResourceReference(StyleProperty,"ScrubberSlider");timeline.Margin=new Thickness(0,8,0,0);timeline.Cursor=Cursors.Hand;
+        content.Children.Add(timeline);content.Children.Add(times);content.Children.Add(controls);
         trimArea.Children.Add(editPanel);
         var export=new Grid{Margin=new Thickness(0,8,0,0)};
         export.ColumnDefinitions.Add(new());
@@ -156,32 +168,47 @@ internal sealed class ClipEditor : Grid
                 if(editPanel.NextKept(position) is double nextPosition){Seek(nextPosition);return;}
                 SetPlaying(false);Update();return;
             }
-            if(!seeking){updating=true;timeline.Value=position;updating=false;}
             if(playing)foreach(var item in audio)
                 if(Math.Abs(item.Player.Position.TotalSeconds-position)>.12)item.Player.Position=video.Position;
             Update();
         };
         scrub.Tick+=(_,_)=>{scrub.Stop();if(seeking&&!closed)SeekVideo(scrubPosition);};
         seekResume.Tick+=(_,_)=>{seekResume.Stop();bool resume=resumePending;resumePending=false;if(!closed&&!seeking&&IsVisible)SetPlaying(resume);};
-        PreviewKeyDown+=(_,e)=>{
-            if(Keyboard.Modifiers!=ModifierKeys.None||closed)return;
-            if(toggleFullscreen is not null&&(fullscreen&&e.Key==Key.Escape||e.Key==Key.F&&Keyboard.FocusedElement is not TextBox))
-            {if(!e.IsRepeat)toggleFullscreen();e.Handled=true;return;}
-            if(e.Key==Key.M){if(!e.IsRepeat)ToggleMute();e.Handled=true;return;}
-            if(trimArea.IsKeyboardFocusWithin&&!editPanel.Track.IsKeyboardFocusWithin)return;
-            if(e.Key is Key.Left or Key.Right){SeekRelative(e.Key==Key.Left?-5:5);e.Handled=true;}
-            if(e.Key is Key.Up or Key.Down){previewVolume.Value=Math.Clamp(previewVolume.Value+(e.Key==Key.Up?.05:-.05),0,1);e.Handled=true;}
-        };
+        void Hotkeys(object sender,KeyEventArgs e)
+        {
+            // Text and size boxes keep their normal keys.
+            if(Keyboard.Modifiers!=ModifierKeys.None||closed||!IsVisible||Keyboard.FocusedElement is TextBox or ComboBox or ComboBoxItem)return;
+            switch(e.Key)
+            {
+                // Handled here even when a button has focus, so Space never presses that button instead.
+                case Key.Space:if(!e.IsRepeat)TogglePlayback();break;
+                case Key.M:if(!e.IsRepeat)ToggleMute();break;
+                case Key.Left:SeekRelative(-5);break;
+                case Key.Right:SeekRelative(5);break;
+                case Key.Up:previewVolume.Value=Math.Clamp(previewVolume.Value+.05,0,1);break;
+                case Key.Down:previewVolume.Value=Math.Clamp(previewVolume.Value-.05,0,1);break;
+                case Key.F when toggleFullscreen is not null:if(!e.IsRepeat)toggleFullscreen();break;
+                case Key.Escape when fullscreen&&toggleFullscreen is not null:if(!e.IsRepeat)toggleFullscreen();break;
+                default:return;
+            }
+            e.Handled=true;
+        }
+        // On the window, because focus can sit outside this view after a click.
+        Window? keyWindow=null;
+        Loaded+=(_,_)=>{if(keyWindow is null&&Window.GetWindow(this) is {} owner){keyWindow=owner;owner.PreviewKeyDown+=Hotkeys;}};
+        Unloaded+=(_,_)=>{if(keyWindow is not null){keyWindow.PreviewKeyDown-=Hotkeys;keyWindow=null;}};
         IsVisibleChanged+=(_,_)=>{if(!IsVisible&&!closed)CloseForHide();};Unloaded+=(_,_)=>Release();
         Loaded+=async(_,_)=>{Focus();await LoadAsync();};Update();
     }
     private static Button Button(string text,Action action){var button=new Button{Content=text,FontWeight=FontWeights.SemiBold};button.Click+=(_,_)=>action();return button;}
+    private static readonly object Accented=new();
     private static void SetIcon(Button button,string geometry,string label){
         button.Content=new System.Windows.Shapes.Path{Data=Geometry.Parse(geometry),Stroke=ThemePalette.Foreground,
             StrokeThickness=1.7,Width=15,Height=15,Stretch=Stretch.Uniform};
+        if(ReferenceEquals(button.Tag,Accented))((System.Windows.Shapes.Path)button.Content).Stroke=ThemePalette.OnAccent;
         button.ToolTip=label;AutomationProperties.SetName(button,label);
     }
-    private void SetPlayIcon()=>SetIcon(play,playing?"M6,3 L6,17 M13,3 L13,17":"M5,3 L16,10 L5,17 Z",playing?"Pause":"Play");
+    private void SetPlayIcon()=>SetIcon(play,playing?"M6,3 L6,17 M13,3 L13,17":"M5,3 L16,10 L5,17 Z",playing?"Pause (Space)":"Play (Space)");
     private void SetFullscreenIcon()=>SetIcon(fullscreenButton,
         fullscreen?"M2,7 L7,7 L7,2 M13,2 L13,7 L18,7 M2,13 L7,13 L7,18 M13,18 L13,13 L18,13":
             "M2,7 L2,2 L7,2 M13,2 L18,2 L18,7 M2,13 L2,18 L7,18 M13,18 L18,18 L18,13",
@@ -195,7 +222,7 @@ internal sealed class ClipEditor : Grid
         header.Visibility=fileLabel.Visibility=edit.Visibility=visibility;
         content.Margin=enabled?new Thickness(0):new Thickness(24);
         SetFullscreenIcon();
-        Update();
+        RoundVideo();Update();
         Focus();
     }
     private void RefreshMuteIcon()=>SetIcon(mute,muted?"M2,8 L6,8 L11,3 L11,21 L6,16 L2,16 Z M15,9 L21,15 M21,9 L15,15":
@@ -255,7 +282,7 @@ internal sealed class ClipEditor : Grid
             if(closed){try{File.Delete(file);}catch(IOException){}return;}
             var player=new MediaElement{LoadedBehavior=MediaState.Manual,UnloadedBehavior=MediaState.Close,Width=1,Height=1,Opacity=0,IsHitTestVisible=false,Volume=1};mediaHost.Children.Add(player);
             var keep=new CheckBox{IsChecked=true,Margin=new Thickness(8,0,8,0)};var level=new Slider{Minimum=0,Maximum=1,Value=1,Width=140,ToolTip="Preview volume only."};
-            var row=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,6,0,6)};row.Children.Add(keep);row.Children.Add(new TextBlock{Text=track.Title,Width=160,VerticalAlignment=VerticalAlignment.Center,Foreground=ThemePalette.Foreground});row.Children.Add(level);audioTracks.Children.Add(row);keep.ToolTip="Keep this audio track in the saved edit.";
+            var row=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,6,0,6)};row.Children.Add(keep);row.Children.Add(new TextBlock{Text=track.Title,Width=160,VerticalAlignment=VerticalAlignment.Center,Foreground=ThemePalette.Foreground});SliderDrag.Attach(level,14);row.Children.Add(level);audioTracks.Children.Add(row);keep.ToolTip="Keep this audio track in the saved edit.";
             keep.Click+=(_,_)=>ApplyPreviewVolume();level.ValueChanged+=(_,_)=>ApplyPreviewVolume();audio.Add((track,player,keep,level));ApplyPreviewVolume();player.Source=new Uri(file);player.Play();player.Pause();
         }
         if(clip.Audio.Length>0)audioTracks.Children.Add(new TextBlock{Text="Select which audio tracks to save. Volume sliders affect preview playback.",FontSize=11,Foreground=ThemePalette.Muted,TextWrapping=TextWrapping.Wrap});
@@ -265,8 +292,8 @@ internal sealed class ClipEditor : Grid
         foreach(var item in audio)item.Player.Volume=!muted&&item.Keep.IsChecked==true?previewVolume.Value*item.Level.Value:0;
     }
     // The dot travels the width minus its own size, so map the pointer the same way or it drifts from the cursor.
-    private double PointerFraction(MouseEventArgs e)=>(e.GetPosition(timeline).X-ThumbSize/2)/Math.Max(1,timeline.ActualWidth-ThumbSize);
-    private const double ThumbSize=14;
+    private double PointerFraction(MouseEventArgs e)=>SliderDrag.Fraction(e.GetPosition(timeline).X,timeline.ActualWidth,ThumbSize);
+    private const double ThumbSize=16;
     internal void SeekFraction(double fraction){if(info is null||closed)return;double value=info.Duration*Math.Clamp(fraction,0,1);if(seeking)QueueSeek(value);else Seek(value);}
     private void BeginScrub(){
         if(seeking||closed||info is null)return;
@@ -284,11 +311,12 @@ internal sealed class ClipEditor : Grid
     private void QueueSeek(double value){
         if(closed)return;
         scrubPosition=value;updating=true;timeline.Value=value;updating=false;
-        if(trimming)editPanel.SetPlayhead(value);else if(info is not null)range.Text=$"{TimeSpan.FromSeconds(value):mm\\:ss\\.f} / {TimeSpan.FromSeconds(info.Duration):mm\\:ss\\.f}";
+        if(trimming)editPanel.SetPlayhead(value);
+        ShowTime(value);
         // Keep only the newest request. Audio stays paused and is positioned once on release.
         if(!scrub.IsEnabled)scrub.Start();
     }
-    private void SeekVideo(double value){video.Position=TimeSpan.FromSeconds(Math.Clamp(value,0,info?.Duration??double.MaxValue));updating=true;timeline.Value=value;updating=false;Update();}
+    private void SeekVideo(double value){anchor=Math.Clamp(value,0,info?.Duration??double.MaxValue);sinceAnchor.Restart();sinceSeek.Restart();video.Position=TimeSpan.FromSeconds(Math.Clamp(value,0,info?.Duration??double.MaxValue));updating=true;timeline.Value=value;updating=false;Update();}
     private void Seek(double value){if(closed)return;SeekVideo(value);foreach(var item in audio)item.Player.Position=video.Position;}
     private void SeekRelative(double seconds)
     {
@@ -313,13 +341,39 @@ internal sealed class ClipEditor : Grid
         SetPlaying(next);
         return true;
     }
-    private void SetPlaying(bool value){seekResume.Stop();resumePending=false;playing=value;SetPlayIcon();foreach(var item in audio)item.Player.IsMuted=seeking;if(value){video.Play();foreach(var item in audio){item.Player.Position=video.Position;item.Player.Play();}progress.Start();}else{video.Pause();foreach(var item in audio)item.Player.Pause();progress.Stop();}}
+    private void SetPlaying(bool value){seekResume.Stop();resumePending=false;playing=value;SetPlayIcon();foreach(var item in audio)item.Player.IsMuted=seeking;CompositionTarget.Rendering-=FollowPlayback;if(value){anchor=timeline.Value;sinceAnchor.Restart();CompositionTarget.Rendering+=FollowPlayback;video.Play();foreach(var item in audio){item.Player.Position=video.Position;item.Player.Play();}progress.Start();}else{video.Pause();foreach(var item in audio)item.Player.Pause();progress.Stop();}}
+    private double anchor;
+    private readonly System.Diagnostics.Stopwatch sinceAnchor=new(),sinceSeek=new();
+    // Runs once per screen refresh while playing. The player reports its position in coarse steps, so the playhead
+    // runs on a clock and is eased toward the reported position; a real jump, such as a seek, is taken at once.
+    private void FollowPlayback(object? sender,EventArgs e)
+    {
+        if(closed||seeking||!playing||info is null)return;
+        double reported=video.Position.TotalSeconds,shown=anchor+sinceAnchor.Elapsed.TotalSeconds,error=reported-shown;
+        // Just after a seek the player still reports the old spot for a moment.
+        bool settling=sinceSeek.IsRunning&&sinceSeek.ElapsedMilliseconds<300;
+        shown=Math.Abs(error)<=.2?shown+error*.05:settling?shown:reported;
+        anchor=shown;sinceAnchor.Restart();
+        shown=Math.Clamp(shown,0,info.Duration);
+        updating=true;timeline.Value=shown;updating=false;
+        if(trimming)editPanel.SetPlayhead(shown);
+        ShowTime(shown);
+    }
+    private void ShowTime(double seconds)
+    {
+        if(info is null)return;
+        static string Format(double value)=>TimeSpan.FromSeconds(Math.Max(0,value)).ToString(@"m\:ss\.f",System.Globalization.CultureInfo.InvariantCulture);
+        string now=Format(seconds);if(range.Text!=now)range.Text=now;
+        string end=Format(info.Duration);if(total.Text!=end)total.Text=end;
+    }
+    // Rounded corners in the window, full frame in fullscreen or while the crop handles need the corners.
+    private void RoundVideo()=>mediaHost.Clip=fullscreen||trimming?null:new RectangleGeometry(new Rect(0,0,mediaHost.ActualWidth,mediaHost.ActualHeight),12,12);
     private void Update(){
-        trimArea.Visibility=trimming&&!fullscreen?Visibility.Visible:Visibility.Collapsed;edit.Content=trimming?"Close editor":"Edit Video";
+        trimArea.Visibility=trimming&&!fullscreen?Visibility.Visible:Visibility.Collapsed;if(!Equals(edit.Tag,trimming)){edit.Tag=trimming;edit.Content=trimming?"Close editor":Glyph.Labelled("M4,20 L8,19 L19,8 L16,5 L5,16 Z","Edit video");AutomationProperties.SetName(edit,trimming?"Close editor":"Edit video");}
         timeline.Visibility=trimming&&!fullscreen?Visibility.Collapsed:Visibility.Visible;
         if(trimming)editPanel.SetPlayhead(timeline.Value);
         ApplyFraming();
-        if(info is null)return;range.Text=$"{TimeSpan.FromSeconds(seeking?scrubPosition:video.Position.TotalSeconds):mm\\:ss\\.f} / {TimeSpan.FromSeconds(info.Duration):mm\\:ss\\.f}";
+        if(info is null)return;ShowTime(timeline.Value);
         if(previewError is not null)return;
         message.Text=trimming&&editPanel.Cropping?"Drag the crop edges or corners. This crop applies to the selected segment.":"";
     }
@@ -377,7 +431,7 @@ internal sealed class ClipEditor : Grid
         Dismiss();
         queueSave(segments,size,overwrite,keep,error);
     }
-    private void Release(){progress.Stop();scrub.Stop();seekResume.Stop();resumePending=false;seeking=false;playing=false;video.Stop();video.Source=null;video.Close();foreach(var item in audio){item.Player.Stop();item.Player.Source=null;item.Player.Close();}}
+    private void Release(){CompositionTarget.Rendering-=FollowPlayback;progress.Stop();scrub.Stop();seekResume.Stop();resumePending=false;seeking=false;playing=false;video.Stop();video.Source=null;video.Close();foreach(var item in audio){item.Player.Stop();item.Player.Source=null;item.Player.Close();}}
     private void Finish(){loading.Cancel();ready.TrySetCanceled();previewReady.TrySetCanceled();video.MediaOpened-=opened;video.MediaEnded-=ended;video.MediaFailed-=failed;Release();string[] disposableFiles=audioFiles.ToArray();foreach(var item in audio)mediaHost.Children.Remove(item.Player);videoCanvas.Children.Remove(video);audioFiles.Clear();audio.Clear();audioTracks.Children.Clear();
         _=Task.Run(async()=>{foreach(string file in disposableFiles)for(int attempt=0;attempt<6;attempt++){try{File.Delete(file);break;}catch(IOException){await Task.Delay(60);}catch(UnauthorizedAccessException){break;}}});}
     internal void CloseForHide(){if(closed)return;closed=true;Finish();Dispatcher.BeginInvoke(close);}

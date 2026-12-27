@@ -44,7 +44,14 @@ internal sealed class DiscordShareWindow : Window
         foreach(var button in new[]{back,close,keep,send})actions.Children.Add(button);
 
         CancellationTokenSource? work=null;
-        string? prepared=null;
+        // Starts as soon as the window opens, so the clip is often ready before the message is typed.
+        Task<string>? preparing=null;var stopPreparing=new CancellationTokenSource();bool shrinking=false,waiting=false;
+        Task<string> Prepare()
+        {
+            if(preparing is null||preparing.IsFaulted||preparing.IsCanceled)
+                preparing=DiscordShare.PrepareAsync(path,external,new Progress<string>(_=>{shrinking=true;if(waiting)state.Text="Shrinking your clip to fit Discord…";}),stopPreparing.Token);
+            return preparing;
+        }
         var saved=DiscordShare.Load();
         void Page(bool connecting)
         {
@@ -107,10 +114,8 @@ internal sealed class DiscordShareWindow : Window
             {
                 try
                 {
-                    state.Text="Getting your clip ready…";
-                    if(prepared is null||!File.Exists(prepared))prepared=await DiscordShare.PrepareAsync(path,external,new Progress<string>(_=>{if(work is not null)state.Text="Shrinking your clip to fit Discord…";}),work.Token);
-                    // Closed while preparing: nothing will upload the copy, so remove it now.
-                    if(!IsLoaded){DiscordShare.Discard(prepared);return;}
+                    waiting=true;state.Text=shrinking?"Shrinking your clip to fit Discord…":"Getting your clip ready…";
+                    string prepared;try{prepared=await Prepare().WaitAsync(work.Token);}finally{waiting=false;}
                     state.Text="Sending to "+channel.Name+"…";
                     await DiscordShare.SendAsync(url,prepared,message.Text,work.Token);
                     state.Text="Sent! Check "+channel.Name+" in Discord.";message.Clear();
@@ -119,15 +124,16 @@ internal sealed class DiscordShareWindow : Window
                 catch(Exception e){state.Text=e.Message;PrivateLog.Write("discord.log","Send failed: "+e.GetType().Name);}
             }
             work=null;Busy(false);
-            if(!IsLoaded)DiscordShare.Discard(prepared);
         };
         close.Click+=(_,_)=>{if(work is {} active)active.Cancel();else Close();};
         PreviewKeyDown+=(_,e)=>{if(e.Key==System.Windows.Input.Key.Escape){if(work is {} active)active.Cancel();else Close();e.Handled=true;}};
-        Closed+=(_,_)=>
+        Loaded+=(_,_)=>{if(saved.Count>0)_=Prepare().ContinueWith(t=>_=t.Exception,TaskScheduler.Default);};
+        Closed+=async(_,_)=>
         {
-            work?.Cancel();
-            // The prepared copy exists only to be uploaded. A send still running removes it when it stops.
-            if(work is null)DiscordShare.Discard(prepared);
+            work?.Cancel();stopPreparing.Cancel();
+            // The prepared copy exists only to be uploaded, so remove it once nothing is reading it.
+            try{string copy=preparing is null?"":await preparing;while(work is not null)await Task.Delay(50);if(copy.Length>0)DiscordShare.Discard(copy);}
+            catch(Exception){/* Preparing was cancelled or failed, and already cleaned up after itself. */}
         };
     }
 }

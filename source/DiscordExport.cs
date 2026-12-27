@@ -15,14 +15,24 @@ internal static class DiscordExport
         input=external?ReadOnlyVideo.LocalFile(input):input;
         using var lease=external?null:await ClipFiles.AcquireAsync(input,cancellation);
         using var sourceLock=external?new FileStream(input,FileMode.Open,FileAccess.Read,FileShare.Read):null;
-        var info=external?await ReadOnlyVideo.ProbeAsync(input,cancellation):await ClipFiles.ProbeAsync(input,cancellation);var selected=AudioCompatibility.Editable(info.Audio).Where(a=>keep is null||keep.Contains(a.Ordinal)).ToArray();int rate=Bitrate(info.Duration,selected.Length>0?1:0,limit);int audioRate=AudioBitrate(info.Duration,limit);string destination=external?ReplayEngine.SaveFolder:Path.GetDirectoryName(input)!;Directory.CreateDirectory(destination);string stem=Path.Combine(destination,Path.GetFileNameWithoutExtension(input)+"_discord_"+Guid.NewGuid().ToString("N")[..6]);string temp=stem+".saving.mp4",final=stem+".mp4";
+        var info=external?await ReadOnlyVideo.ProbeAsync(input,cancellation):await ClipFiles.ProbeAsync(input,cancellation);var selected=AudioCompatibility.Editable(info.Audio).Where(a=>keep is null||keep.Contains(a.Ordinal)).ToArray();
+        // The saved mix is already what everyone hears, so there is no need to mix the tracks again.
+        if(keep is null&&gains is null&&info.Audio.FirstOrDefault(a=>a.Title==AudioCompatibility.MixTitle) is {} mix)selected=[mix];
+        int rate=Bitrate(info.Duration,selected.Length>0?1:0,limit);int audioRate=AudioBitrate(info.Duration,limit);string destination=external?ReplayEngine.SaveFolder:Path.GetDirectoryName(input)!;Directory.CreateDirectory(destination);string stem=Path.Combine(destination,Path.GetFileNameWithoutExtension(input)+"_discord_"+Guid.NewGuid().ToString("N")[..6]);string temp=stem+".saving.mp4",final=stem+".mp4";
         try{
             var choice=await Task.Run(()=>EncoderCatalog.Detect("h264"),cancellation);for(int pass=0;pass<5;pass++){
                 progress?.Report(pass==0?"Encoding size-limited export...":"Adjusting bitrate to meet the size budget...");
-                var args=new List<string>{"-v","error","-nostdin","-y","-i",input,"-map","0:v:0"};if(selected.Length>0)AudioCompatibility.AddMix(args,selected.Select(t=>"0:"+t.Stream).ToArray(),selected.Select(t=>gains is not null&&gains.TryGetValue(t.Ordinal,out double gain)?gain:1).ToArray());
-                int width=rate<100000?192:rate<140000?256:rate<250000?320:rate<400000?480:rate<1000000?1280:0;string scale=width>0?"scale='min(iw,"+width+")':-2,":"";args.AddRange(new[]{"-vf",scale+"format=yuv420p"});args.AddRange(EncoderCatalog.CodecArguments(choice,rate).Where(a=>a!="-an"));
-                if(choice.Name.EndsWith("_nvenc",StringComparison.Ordinal)){int index=args.IndexOf("-multipass");args[index+1]="fullres";}
-                args.AddRange(new[]{"-maxrate",rate.ToString(CultureInfo.InvariantCulture),"-bufsize",((long)rate*2).ToString(CultureInfo.InvariantCulture)});
+                var args=new List<string>{"-v","error","-nostdin","-y","-hwaccel","d3d11va","-i",input,"-map","0:v:0"};if(selected.Length>0)AudioCompatibility.AddMix(args,selected.Select(t=>"0:"+t.Stream).ToArray(),selected.Select(t=>gains is not null&&gains.TryGetValue(t.Ordinal,out double gain)?gain:1).ToArray());
+                // Encoders overshoot small bitrates, by about 12% at 500 kbps and 23% at 200 kbps. Asking for less up front
+                // makes the first try fit, which saves encoding the whole clip again.
+                int ask=(int)(rate*(rate<300000?.78:rate<1000000?.85:.95));
+                int width=rate<100000?192:rate<140000?256:rate<250000?320:rate<400000?480:rate<1000000?1280:0;string scale=width>0?"scale='min(iw,"+width+")':-2:flags=fast_bilinear,":"";args.AddRange(new[]{"-vf",scale+"format=yuv420p"});args.AddRange(EncoderCatalog.CodecArguments(choice,ask).Where(a=>a!="-an"));
+                if(choice.Name.EndsWith("_nvenc",StringComparison.Ordinal)){
+                    args[args.IndexOf("-multipass")+1]="qres";
+                    // Recording keeps the queue tiny for low delay. An export is much faster with a full queue.
+                    args[args.IndexOf("-surfaces")+1]="32";args.RemoveRange(args.IndexOf("-delay"),2);
+                }
+                args.AddRange(new[]{"-maxrate",ask.ToString(CultureInfo.InvariantCulture),"-bufsize",((long)ask*2).ToString(CultureInfo.InvariantCulture)});
                 if(selected.Length>0)args.AddRange(new[]{"-c:a","aac","-b:a",audioRate.ToString(CultureInfo.InvariantCulture)});
                 if(selected.Length>0)AudioCompatibility.Metadata(args,0,AudioCompatibility.MixTitle,true);
                 args.AddRange(new[]{"-movflags","+faststart",temp});await ReplayEngine.RunToolAsync("ffmpeg",args,TimeSpan.FromMinutes(20),cancellation);long bytes=new FileInfo(temp).Length;
