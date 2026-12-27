@@ -341,10 +341,11 @@ internal sealed class ReplayEngine : IDisposable
         if(!await saveGate.WaitAsync(TimeSpan.FromSeconds(120)))throw new TimeoutException("A pending save did not finish before exit.");
         saveGate.Release();
     }
-    public static async Task<string> RunToolAsync(string tool,IEnumerable<string> args,TimeSpan timeout,CancellationToken cancellation=default,Action<string>? onOutputLine=null)
+    public static async Task<string> RunToolAsync(string tool,IEnumerable<string> args,TimeSpan timeout,CancellationToken cancellation=default,Action<string>? onOutputLine=null,(string Name,string Value)? environment=null)
     {
         var start=new ProcessStartInfo(Tool(tool)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true,RedirectStandardOutput=true};
         foreach(string arg in args)start.ArgumentList.Add(arg);
+        if(environment is {} extra)start.Environment[extra.Name]=extra.Value;
         using var process=Process.Start(start)??throw new IOException("Could not start video tool.");
         try{process.PriorityClass=ProcessPriorityClass.BelowNormal;}catch(InvalidOperationException){}
         async Task<string> ReadOutputAsync()
