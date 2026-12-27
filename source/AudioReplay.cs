@@ -44,7 +44,10 @@ internal sealed class AudioReplay : IDisposable
     internal bool MicrophoneLive{get{lock(matrixGate)return Lanes().Any(l=>l.Device.Input&&l.Lane.Enabled&&l.Device.Available&&!l.Device.Muted);}}
     private readonly Stopwatch clock;
     private int history;
-    internal AudioReplay(Stopwatch clock,int seconds){this.clock=clock;history=seconds;}
+    private readonly Timer follower;
+    private bool desktopWanted,micWanted,disposed;
+    private string? micId,followProblem;
+    internal AudioReplay(Stopwatch clock,int seconds){this.clock=clock;history=seconds;follower=new Timer(_=>FollowDevices());}
     internal void SetHistory(int seconds)=>history=Math.Clamp(seconds,1,300);
     internal static string[] Microphones(){using var devices=new MMDeviceEnumerator();var result=new List<string>();foreach(var device in devices.EnumerateAudioEndPoints(DataFlow.Capture,DeviceState.Active))using(device)result.Add(device.ID+"|"+device.FriendlyName);return result.ToArray();}
     internal void Configure(bool output,bool input,string? inputId,IReadOnlyList<AudioSourceSetting> sources)
@@ -66,6 +69,7 @@ internal sealed class AudioReplay : IDisposable
         lock(matrixGate)
         {
             microphoneIsSplit=selected.Any(s=>s.Channels is not null&&string.Equals(s.Id,microphoneId,StringComparison.OrdinalIgnoreCase));
+            desktopWanted=output;micWanted=input&&!microphoneIsSplit;micId=inputId;
             try{SetTrack(desktop,output,false,null);}
             catch(Exception e){defaultFailure=e;}
             try{SetTrack(mic,input&&!microphoneIsSplit,true,inputId);}
@@ -80,6 +84,7 @@ internal sealed class AudioReplay : IDisposable
                 catch(Exception e){PrivateLog.Write("audio.log",e.Message);}
                 extra.Add(source.Id,track);
             }
+            if(!disposed)follower.Change(1000,Timeout.Infinite);
         }
         StateChanged?.Invoke();
         if(defaultFailure is not null)throw new IOException(defaultFailure.Message,defaultFailure);
@@ -89,11 +94,55 @@ internal sealed class AudioReplay : IDisposable
     {
         lock(matrixGate)
         {
+            desktopWanted=output;micWanted=input&&!microphoneIsSplit;micId=inputId;
             SetTrack(desktop,output,false,null);
             SetTrack(mic,input&&!microphoneIsSplit,true,inputId);
         }
         StateChanged?.Invoke();
     }
+
+    // Windows does not move a recording when the default device changes, and a removed device ends it.
+    private void FollowDevices()
+    {
+        bool changed;
+        lock(matrixGate)
+        {
+            if(disposed)return;
+            changed=Follow(desktop,desktopWanted,false,null)|Follow(mic,micWanted,true,micId);
+            follower.Change(1000,Timeout.Infinite);
+        }
+        if(changed)StateChanged?.Invoke();
+    }
+
+    private bool Follow(Track track,bool wanted,bool input,string? id)
+    {
+        if(!wanted)return false;
+        bool wasAvailable=track.Available;
+        try
+        {
+            using var devices=new MMDeviceEnumerator();
+            using var target=FindDevice(devices,input,id);
+            if(target.State!=DeviceState.Active||
+                wasAvailable&&string.Equals(target.ID,track.Device?.ID,StringComparison.OrdinalIgnoreCase))return false;
+            track.Dispose();
+            SetTrack(track,true,input,id);
+            followProblem=null;
+            PrivateLog.Write("audio.log",track.Title+" reconnected.");
+            return true;
+        }
+        catch(Exception e)
+        {
+            // Tried again every second, so log each problem once.
+            string problem=track.Title+": "+e.Message;
+            if(followProblem!=problem)PrivateLog.Write("audio.log",followProblem=problem);
+            return wasAvailable!=track.Available;
+        }
+    }
+
+    private static MMDevice FindDevice(MMDeviceEnumerator devices,bool input,string? id)=>
+        id is not null?devices.GetDevice(id):input
+            ?devices.GetDefaultAudioEndpoint(DataFlow.Capture,Role.Communications)
+            :devices.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia);
 
     private void SetTrack(Track track,bool enabled,bool input,string? id)
     {
@@ -102,9 +151,7 @@ internal sealed class AudioReplay : IDisposable
         try
         {
             using var devices=new MMDeviceEnumerator();
-            track.Device=id is not null?devices.GetDevice(id):input
-                ?devices.GetDefaultAudioEndpoint(DataFlow.Capture,Role.Communications)
-                :devices.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia);
+            track.Device=FindDevice(devices,input,id);
             track.Muted=track.Device.AudioEndpointVolume.Mute;
             track.VolumeNotice=value=>{track.Muted=value.Muted;StateChanged?.Invoke();};
             track.Device.AudioEndpointVolume.OnVolumeNotification+=track.VolumeNotice;
@@ -131,7 +178,8 @@ internal sealed class AudioReplay : IDisposable
                 foreach(var (_,lane) in track.Channels)lane.Format=splitter.MonoFormat;
                 capture.DataAvailable+=(_,e)=>StoreChannels(track,splitter,e.Buffer,e.BytesRecorded);
             }
-            capture.RecordingStopped+=(_,_)=>{track.Available=false;StateChanged?.Invoke();};
+            // A replaced capture can report its stop late.
+            capture.RecordingStopped+=(_,_)=>{if(!ReferenceEquals(track.Capture,capture))return;track.Available=false;StateChanged?.Invoke();};
             track.Available=true;
             capture.StartRecording();
         }
@@ -266,5 +314,5 @@ internal sealed class AudioReplay : IDisposable
         }
         return files;
     }
-    public void Dispose(){lock(matrixGate){desktop.Dispose();mic.Dispose();foreach(var track in extra.Values)track.Dispose();extra.Clear();}}
+    public void Dispose(){lock(matrixGate){disposed=true;follower.Dispose();desktop.Dispose();mic.Dispose();foreach(var track in extra.Values)track.Dispose();extra.Clear();}}
 }
