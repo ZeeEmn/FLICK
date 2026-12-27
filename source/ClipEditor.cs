@@ -16,7 +16,7 @@ internal sealed class ClipEditor : Grid
     private readonly Action close;
     private readonly Grid mediaHost=new(){Background=Brushes.Black,ClipToBounds=true};
     private readonly Canvas videoCanvas=new(){ClipToBounds=true};
-    private readonly MediaElement video=new(){LoadedBehavior=MediaState.Manual,UnloadedBehavior=MediaState.Close,Stretch=Stretch.Fill,Volume=0};
+    private readonly MediaElement video=new(){LoadedBehavior=MediaState.Manual,UnloadedBehavior=MediaState.Close,Stretch=Stretch.Fill,Volume=0,ScrubbingEnabled=true};
     private readonly Slider timeline=new(){Minimum=0,TickFrequency=.1,Height=32,Background=Brushes.Transparent};
     private readonly VideoCropOverlay cropOverlay=new(){Visibility=Visibility.Collapsed};
     private readonly VideoEditPanel editPanel;
@@ -37,8 +37,8 @@ internal sealed class ClipEditor : Grid
     private bool muted,videoReady,fullscreen;
     private string? previewError;
     private readonly Slider previewVolume=new(){Minimum=0,Maximum=1,Width=104,VerticalAlignment=VerticalAlignment.Center,ToolTip="Playback volume only"};
-    private readonly DispatcherTimer progress=new(){Interval=TimeSpan.FromMilliseconds(100)};
-    private readonly DispatcherTimer scrub=new(){Interval=TimeSpan.FromMilliseconds(80)};
+    private readonly DispatcherTimer progress=new(DispatcherPriority.Render){Interval=TimeSpan.FromMilliseconds(30)};
+    private readonly DispatcherTimer scrub=new(DispatcherPriority.Render){Interval=TimeSpan.FromMilliseconds(33)};
     private readonly DispatcherTimer seekResume=new(){Interval=TimeSpan.FromMilliseconds(180)};
     private bool resumeAfterSeek,resumePending;
     private ClipFiles.Info? info;
@@ -103,7 +103,6 @@ internal sealed class ClipEditor : Grid
         edit.Click+=(_,_)=>{
             this.trimming=!this.trimming;
             headingText.Text=this.trimming?"Edit Video":"Clip preview";
-            progress.Interval=TimeSpan.FromMilliseconds(this.trimming?33:100);
             if(!this.trimming)editPanel.StopCrop();
             Update();
         };
@@ -133,8 +132,8 @@ internal sealed class ClipEditor : Grid
         trimArea.Children.Add(export);
         content.Children.Add(trimArea);content.Children.Add(message);content.Children.Add(retry);retry.Click+=(_,_)=>OpenVideo();for(int i=0;i<content.Children.Count;i++)Grid.SetRow(content.Children[i],i);
         timeline.AddHandler(Thumb.DragStartedEvent,new DragStartedEventHandler((_,_)=>BeginScrub()));timeline.AddHandler(Thumb.DragCompletedEvent,new DragCompletedEventHandler((_,_)=>EndScrub()));
-        timeline.PreviewMouseLeftButtonDown+=(_,e)=>{if(info is null)return;BeginScrub();e.Handled=true;SeekFraction(e.GetPosition(timeline).X/Math.Max(1,timeline.ActualWidth));timeline.CaptureMouse();};
-        timeline.PreviewMouseMove+=(_,e)=>{if(timeline.IsMouseCaptured&&e.LeftButton==System.Windows.Input.MouseButtonState.Pressed)SeekFraction(e.GetPosition(timeline).X/Math.Max(1,timeline.ActualWidth));};
+        timeline.PreviewMouseLeftButtonDown+=(_,e)=>{if(info is null)return;BeginScrub();e.Handled=true;SeekFraction(PointerFraction(e));timeline.CaptureMouse();};
+        timeline.PreviewMouseMove+=(_,e)=>{if(timeline.IsMouseCaptured&&e.LeftButton==System.Windows.Input.MouseButtonState.Pressed)SeekFraction(PointerFraction(e));};
         timeline.PreviewMouseLeftButtonUp+=(_,_)=>EndScrub();
         timeline.LostMouseCapture+=(_,_)=>EndScrub();
         timeline.ValueChanged+=(_,_)=>{if(!updating&&seeking)QueueSeek(timeline.Value);};
@@ -265,6 +264,9 @@ internal sealed class ClipEditor : Grid
     {
         foreach(var item in audio)item.Player.Volume=!muted&&item.Keep.IsChecked==true?previewVolume.Value*item.Level.Value:0;
     }
+    // The dot travels the width minus its own size, so map the pointer the same way or it drifts from the cursor.
+    private double PointerFraction(MouseEventArgs e)=>(e.GetPosition(timeline).X-ThumbSize/2)/Math.Max(1,timeline.ActualWidth-ThumbSize);
+    private const double ThumbSize=14;
     internal void SeekFraction(double fraction){if(info is null||closed)return;double value=info.Duration*Math.Clamp(fraction,0,1);if(seeking)QueueSeek(value);else Seek(value);}
     private void BeginScrub(){
         if(seeking||closed||info is null)return;
@@ -282,7 +284,7 @@ internal sealed class ClipEditor : Grid
     private void QueueSeek(double value){
         if(closed)return;
         scrubPosition=value;updating=true;timeline.Value=value;updating=false;
-        if(trimming)editPanel.SetPlayhead(value);
+        if(trimming)editPanel.SetPlayhead(value);else if(info is not null)range.Text=$"{TimeSpan.FromSeconds(value):mm\\:ss\\.f} / {TimeSpan.FromSeconds(info.Duration):mm\\:ss\\.f}";
         // Keep only the newest request. Audio stays paused and is positioned once on release.
         if(!scrub.IsEnabled)scrub.Start();
     }
@@ -311,13 +313,13 @@ internal sealed class ClipEditor : Grid
         SetPlaying(next);
         return true;
     }
-    private void SetPlaying(bool value){seekResume.Stop();resumePending=false;playing=value;SetPlayIcon();foreach(var item in audio)item.Player.IsMuted=seeking;if(value){video.Play();foreach(var item in audio){item.Player.Position=video.Position;item.Player.Play();}progress.Interval=TimeSpan.FromMilliseconds(trimming?33:100);progress.Start();}else{video.Pause();foreach(var item in audio)item.Player.Pause();progress.Stop();}}
+    private void SetPlaying(bool value){seekResume.Stop();resumePending=false;playing=value;SetPlayIcon();foreach(var item in audio)item.Player.IsMuted=seeking;if(value){video.Play();foreach(var item in audio){item.Player.Position=video.Position;item.Player.Play();}progress.Start();}else{video.Pause();foreach(var item in audio)item.Player.Pause();progress.Stop();}}
     private void Update(){
         trimArea.Visibility=trimming&&!fullscreen?Visibility.Visible:Visibility.Collapsed;edit.Content=trimming?"Close editor":"Edit Video";
         timeline.Visibility=trimming&&!fullscreen?Visibility.Collapsed:Visibility.Visible;
         if(trimming)editPanel.SetPlayhead(timeline.Value);
         ApplyFraming();
-        if(info is null)return;range.Text=$"{TimeSpan.FromSeconds(video.Position.TotalSeconds):mm\\:ss\\.f} / {TimeSpan.FromSeconds(info.Duration):mm\\:ss\\.f}";
+        if(info is null)return;range.Text=$"{TimeSpan.FromSeconds(seeking?scrubPosition:video.Position.TotalSeconds):mm\\:ss\\.f} / {TimeSpan.FromSeconds(info.Duration):mm\\:ss\\.f}";
         if(previewError is not null)return;
         message.Text=trimming&&editPanel.Cropping?"Drag the crop edges or corners. This crop applies to the selected segment.":"";
     }

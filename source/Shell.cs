@@ -139,9 +139,9 @@ internal sealed class Shell : Window
         var grid=new Grid();grid.RowDefinitions.Add(new(){Height=GridLength.Auto});grid.RowDefinitions.Add(new());grid.RowDefinitions.Add(new(){Height=GridLength.Auto});
         grid.Children.Add(Header(false));Grid.SetRow(overlayBody,1);overlayBody.Margin=new Thickness(20);grid.Children.Add(overlayBody);
         var footer=new StackPanel{Margin=new Thickness(20)};var save=SaveButton();save.Height=46;footer.Children.Add(save);
-        var pause=Button("Pause replay",()=>_=ToggleReplayAsync());footer.Children.Add(pause);
+        var pause=Button("",()=>_=ToggleReplayAsync());footer.Children.Add(pause);
         var status=Text("",11);status.Foreground=Muted;footer.Children.Add(status);
-        stateUpdates["footer"]=()=>{pause.Content=armed?"Pause replay":"Resume replay";status.Text=hotkeyWarning.Length>0?hotkeyWarning:engine.Active?(engine.Reconnecting?"Reconnecting to your display…":"Replay ready"):armed?captureNotice:"Replay paused";};
+        stateUpdates["footer"]=()=>{SetPauseContent(pause);status.Text=hotkeyWarning.Length>0?hotkeyWarning:engine.Active?(engine.Reconnecting?"Reconnecting to your display…":"Replay ready"):armed?captureNotice:"Replay paused";};
         Grid.SetRow(footer,2);grid.Children.Add(footer);overlaySurface.Child=grid;
         overlayRoot.Children.Add(new Border{ClipToBounds=true,Child=overlaySurface});Content=overlayRoot;
         SourceInitialized+=(_,_)=>{
@@ -259,7 +259,7 @@ internal sealed class Shell : Window
     private UIElement Tabs(bool dashboard)
     {
         var row=new StackPanel{Orientation=Orientation.Horizontal};
-        foreach(string name in new[]{"Capture","Clips","Settings"}){var b=Button(name,()=>{if(dashboard)ShowHomeTab(name);else ShowTab(name);});b.Padding=new Thickness(16,10,16,10);b.Background=(dashboard?homeTab:tab)==name?Brush("#1B2026"):Brushes.Transparent;b.Foreground=(dashboard?homeTab:tab)==name?ThemePalette.Foreground:Muted;b.BorderBrush=Brushes.Transparent;if(dashboard)homeTabs[name]=b;row.Children.Add(b);}return row;
+        foreach(string name in new[]{"Capture","Clips","Settings"}){var b=Button(name,()=>{if(dashboard)ShowHomeTab(name);else ShowTab(name);});b.Content=Glyph.Labelled(name=="Capture"?Glyph.Capture:name=="Clips"?Glyph.Clips:Glyph.Settings,name);System.Windows.Automation.AutomationProperties.SetName(b,name);b.Padding=new Thickness(16,10,16,10);b.Background=(dashboard?homeTab:tab)==name?Brush("#1B2026"):Brushes.Transparent;b.Foreground=(dashboard?homeTab:tab)==name?ThemePalette.Foreground:Muted;b.BorderBrush=Brushes.Transparent;if(dashboard)homeTabs[name]=b;row.Children.Add(b);}return row;
     }
     private UIElement Page(bool dashboard,string name)
     {
@@ -374,7 +374,7 @@ internal sealed class Shell : Window
         if(dashboard){
             var summary=new Grid{Margin=new Thickness(0,4,20,0)};summary.RowDefinitions.Add(new());summary.RowDefinitions.Add(new(){Height=GridLength.Auto});summary.RowDefinitions.Add(new(){Height=GridLength.Auto});
             summary.Children.Add(new LiveCommandCanvas(engine,MuteLane,CreateQualityControls(),CaptureDisplayPicker(true)));
-            var actions=new Grid();actions.ColumnDefinitions.Add(new());actions.ColumnDefinitions.Add(new(){Width=GridLength.Auto});var save=SaveButton();save.Height=42;actions.Children.Add(save);var pause=Button("",()=>_=ToggleReplayAsync());stateUpdates["home-pause"]=()=>pause.Content=armed?"Pause replay":"Resume replay";stateUpdates["home-pause"]();Grid.SetColumn(pause,1);actions.Children.Add(pause);Grid.SetRow(actions,1);summary.Children.Add(actions);
+            var actions=new Grid();actions.ColumnDefinitions.Add(new());actions.ColumnDefinitions.Add(new(){Width=GridLength.Auto});var save=SaveButton();save.Height=42;actions.Children.Add(save);var pause=Button("",()=>_=ToggleReplayAsync());stateUpdates["home-pause"]=()=>SetPauseContent(pause);stateUpdates["home-pause"]();Grid.SetColumn(pause,1);actions.Children.Add(pause);Grid.SetRow(actions,1);summary.Children.Add(actions);
             var recent=new StackPanel{Margin=new Thickness(0,12,0,0)};recent.Children.Add(Text("Recent clips",16));recent.Children.Add(ClipsView(true,3));Grid.SetRow(recent,2);summary.Children.Add(recent);columns.Children.Add(summary);
         }
         Grid.SetRow(columns,1);root.Children.Add(columns);return root;
@@ -1052,6 +1052,14 @@ internal sealed class Shell : Window
         }
     }
     internal bool CanSaveReplay=>armed&&!changing&&engine.Active&&!quitting;
+    // Rebuilt only when the state flips, because this runs on every status refresh.
+    private void SetPauseContent(Button button)
+    {
+        string text=armed?"Pause":"Resume";
+        if(Equals(button.Tag,text))return;
+        button.Tag=text;button.Content=Glyph.Labelled(armed?Glyph.Pause:Glyph.Play,text,!armed);
+        button.ToolTip=armed?"Pause replay":"Resume replay";System.Windows.Automation.AutomationProperties.SetName(button,text+" replay");
+    }
     private ReplaySaveButton SaveButton(){saveButtons.RemoveAll(w=>!w.TryGetTarget(out _));var button=new ReplaySaveButton(()=>_=SaveClipAsync(),()=>preferences.SaveShortcut);button.SetAvailable(CanSaveReplay);button.SetState(saveState);saveButtons.Add(new(button));return button;}
     private void UpdateSaveButtons(){for(int i=saveButtons.Count-1;i>=0;i--)if(saveButtons[i].TryGetTarget(out var button)){button.SetAvailable(CanSaveReplay);button.SetState(saveState);}else saveButtons.RemoveAt(i);}
     public async Task SaveClipAsync(){
