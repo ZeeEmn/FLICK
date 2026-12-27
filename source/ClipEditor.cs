@@ -26,6 +26,7 @@ internal sealed class ClipEditor : Grid
     private readonly TextBlock range=new(),total=new(),message=new(){TextWrapping=TextWrapping.Wrap,Foreground=ThemePalette.Muted};
     private readonly StackPanel trimArea=new();
     private readonly WrapPanel actions=new();
+    private readonly DockPanel times=new();
     private readonly StackPanel audioTracks=new();
     private readonly List<(ClipFiles.AudioTrack Track,MediaElement Player,CheckBox Keep,Slider Level)> audio=new();
     private readonly CancellationTokenSource loading=new();
@@ -97,7 +98,7 @@ internal sealed class ClipEditor : Grid
         nextClip.ToolTip=next is null?"Last clip in the gallery":"Play the next clip in gallery order";
         nextClip.Click+=(_,_)=>{if(!closed)next?.Invoke(previewVolume.Value,this.muted);};
         playback.Children.Add(nextClip);
-        var times=new DockPanel{Margin=new Thickness(2,0,2,0)};
+        times.Margin=new Thickness(2,0,2,0);
         foreach(var time in new[]{range,total}){time.Foreground=ThemePalette.Muted;time.FontSize=12;}
         DockPanel.SetDock(total,Dock.Right);times.Children.Add(total);times.Children.Add(range);
         var volumeControls=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Left};
@@ -370,7 +371,8 @@ internal sealed class ClipEditor : Grid
     private void RoundVideo()=>mediaHost.Clip=fullscreen||trimming?null:new RectangleGeometry(new Rect(0,0,mediaHost.ActualWidth,mediaHost.ActualHeight),12,12);
     private void Update(){
         trimArea.Visibility=trimming&&!fullscreen?Visibility.Visible:Visibility.Collapsed;if(!Equals(edit.Tag,trimming)){edit.Tag=trimming;edit.Content=trimming?"Close editor":Glyph.Labelled("M4,20 L8,19 L19,8 L16,5 L5,16 Z","Edit video");AutomationProperties.SetName(edit,trimming?"Close editor":"Edit video");}
-        timeline.Visibility=trimming&&!fullscreen?Visibility.Collapsed:Visibility.Visible;
+        // The editor has its own timeline, which already shows the times.
+        timeline.Visibility=times.Visibility=trimming&&!fullscreen?Visibility.Collapsed:Visibility.Visible;
         if(trimming)editPanel.SetPlayhead(timeline.Value);
         ApplyFraming();
         if(info is null)return;ShowTime(timeline.Value);
