@@ -35,7 +35,7 @@ GPU drivers are supplied by the user's system, not redistributed here.
 
 ## Managed application and fonts
 
-- NAudio 2.2.1 and its component assemblies: MIT, copyright Mark Heath and
+- NAudio 3.4.0 and its component assemblies: MIT, copyright Mark Heath and
   contributors. License and upstream source archive are included.
 - Inter 4.1: SIL Open Font License 1.1, Rasmus Andersson and contributors.
   Original fonts are embedded; the OFL license is included.

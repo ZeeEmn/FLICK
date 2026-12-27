@@ -18,7 +18,7 @@
     <EmbeddedResource Include="GoldToolHashes.json" LogicalName="Flick.GoldToolHashes.json" />
     <EmbeddedResource Include="Assets/PatchNotes.txt" LogicalName="Flick.PatchNotes.txt" />
     <EmbeddedResource Include="installer/ApplyUpdate.ps1" LogicalName="Flick.ApplyUpdate.ps1" />
-    <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="NAudio" Version="3.4.0" />
     <Resource Include="Assets\Fonts\*.ttf" />
     <Content Include="Assets\flick.ico;Assets\flick.png" CopyToOutputDirectory="PreserveNewest" />
     <ReleaseVideoTool Include="$(ReleaseToolsDirectory)/flick-transcoder.exe;$(ProfileToolsDirectory)/flick-profile-capture.exe;$(ReleaseToolsDirectory)/flick-screenshot.exe;$(ReleaseToolsDirectory)/ffmpeg.exe;$(ReleaseToolsDirectory)/ffprobe.exe;$(ReleaseToolsDirectory)/flick-desktop-capture.exe;$(BridgeToolsDirectory)/flick_desktop_bridge.dll" />

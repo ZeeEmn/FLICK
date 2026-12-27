@@ -26,7 +26,7 @@ transcoder is a separately named copy of the profile worker. Queue checksums are
 checked before and after the native build. The pool owns eight textures and uses
 one GPU-side copy per accepted frame, with no CPU readback in recording.
 
-NAudio 2.2.1 is restored from NuGet; Inter fonts are embedded. SDK 10.0.405 and
+NAudio 3.4.0 is restored from NuGet; Inter fonts are embedded. SDK 10.0.405 and
 .NET runtime 10.0.16 were used for this release. The runtime's license and notices
 are supplied with the binaries. GPU drivers are not redistributed.
 
