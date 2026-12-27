@@ -991,7 +991,13 @@ internal sealed class Shell : Window
     }
 
     private void ImportExternalVideo(){var picker=new Microsoft.Win32.OpenFileDialog{Title="Compress External Video",Filter="Video files|*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.avi;*.wmv;*.mpg;*.mpeg;*.ts;*.flv;*.ogv|All files|*.*",CheckFileExists=true,Multiselect=false};Window owner=home?.IsVisible==true?home:this;if(picker.ShowDialog(owner)==true)try{string path=ReadOnlyVideo.LocalFile(picker.FileName);ShowCompression(path,true,owner==home);}catch(Exception e){NotificationRequested?.Invoke(e.Message);}}
-    private void ShowCompression(string path,bool external,bool dashboard){if(quitting||editExports.ContainsKey(path))return;var host=dashboard&&home?.IsVisible==true?homeWorkspace:overlayRoot;if(host.Children.OfType<CompressionPrompt>().Any())return;CompressionPrompt? prompt=null;prompt=new CompressionPrompt(path,external,engine,()=>host.Children.Remove(prompt!),output=>NotificationRequested?.Invoke("Compressed copy saved: "+Path.GetFileName(output)));Panel.SetZIndex(prompt,200);host.Children.Add(prompt);}
+    private void ShowCompression(string path,bool external,bool dashboard){if(quitting||editExports.ContainsKey(path))return;var host=dashboard&&home?.IsVisible==true?homeWorkspace:overlayRoot;if(host.Children.OfType<CompressionPrompt>().Any())return;CompressionPrompt? prompt=null;prompt=new CompressionPrompt(path,external,engine,()=>host.Children.Remove(prompt!),output=>NotificationRequested?.Invoke("Compressed copy saved: "+Path.GetFileName(output)),()=>ShowDiscordShare(path,external,dashboard));Panel.SetZIndex(prompt,200);host.Children.Add(prompt);}
+    // A real window, because typing does not work reliably in the in-game panel. Same approach as renaming a clip.
+    private void ShowDiscordShare(string path,bool external,bool dashboard)
+    {
+        if(!dashboard||home?.IsVisible!=true){ShowHome();ShowHomeTab("Clips");}
+        if(home is not null)new DiscordShareWindow(home,path,external).ShowDialog();
+    }
     private TextBox ShortcutInput(int kind){
         var box=new ShortcutField(()=>kind==0?PanelShortcut:kind==1?SaveShortcut:ScreenshotShortcut,async value=>{
             string oldPanel=PanelShortcut,oldSave=SaveShortcut,oldScreenshot=ScreenshotShortcut;
