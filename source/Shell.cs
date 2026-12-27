@@ -659,7 +659,7 @@ internal sealed class Shell : Window
             var tools=new DockPanel{IsEnabled=!locked};var buttons=new StackPanel{Orientation=Orientation.Horizontal};DockPanel.SetDock(buttons,Dock.Right);tools.Children.Add(buttons);
             buttons.Children.Add(IconButton("M5,2 L13,2 M9,2 L9,16 M5,16 L13,16","Rename clip",Muted,()=>RenameClip(path,dashboard)));
             buttons.Children.Add(IconButton("M2,14 L3,10 L12,1 L16,5 L7,14 Z M10,3 L14,7","Edit Video",Muted,()=>OpenEditor(path,true,dashboard)));
-            buttons.Children.Add(IconButton("M4,4 C7,2 15,2 18,4 L21,16 L16,19 L14,16 M8,16 L6,19 L1,16 Z M7,10 A1,1 0 1 0 9,10 A1,1 0 1 0 7,10 M13,10 A1,1 0 1 0 15,10 A1,1 0 1 0 13,10","Compress for Discord",Muted,()=>ShowCompression(path,false,dashboard)));
+            buttons.Children.Add(IconButton("M4,4 C7,2 15,2 18,4 L21,16 L16,19 L14,16 M8,16 L6,19 L1,16 Z M7,10 A1,1 0 1 0 9,10 A1,1 0 1 0 7,10 M13,10 A1,1 0 1 0 15,10 A1,1 0 1 0 13,10","Send to Discord",Muted,()=>ShowDiscordShare(path,false,dashboard)));
             var trash=IconButton("M2,4 L16,4 M6,4 L6,1 L12,1 L12,4 M4,5 L5,17 L13,17 L14,5 M7,7 L7,14 M11,7 L11,14","Delete clip",Muted,()=>{});buttons.Children.Add(trash);
             var date=Text(entry.Created.ToString(limit==3?"dd MMM":"dd MMM yyyy  HH:mm")+(limit==3?"":$"  ·  {Math.Max(1,entry.Size/1_000_000d):0} MB"),10);date.Foreground=Muted;date.VerticalAlignment=VerticalAlignment.Center;tools.Children.Add(date);tile.Children.Add(tools);
             if(limit>3&&export?.Overwrite==true)AddExportProgress(tile,export);
@@ -704,7 +704,7 @@ internal sealed class Shell : Window
             gallery.Loaded+=restore;
         }
         clipScrolls[dashboard]=gallery;
-        var footer=new StackPanel{Margin=new Thickness(0,14,0,0)};footer.Children.Add(new Border{Height=1,Background=ThemePalette.Divider,Margin=new Thickness(0,0,0,12)});var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};actions.Children.Add(Button("Open Clips Folder",()=>OpenFolder()));var transcode=Button("⚡ Compress for Discord",ImportExternalVideo);transcode.SetResourceReference(StyleProperty,"DiscordButton");actions.Children.Add(transcode);footer.Children.Add(actions);Grid.SetRow(footer,2);page.Children.Add(footer);return page;
+        var footer=new StackPanel{Margin=new Thickness(0,14,0,0)};footer.Children.Add(new Border{Height=1,Background=ThemePalette.Divider,Margin=new Thickness(0,0,0,12)});var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};actions.Children.Add(Button("Open Clips Folder",()=>OpenFolder()));var transcode=Button("Send a video to Discord",ImportExternalVideo);transcode.SetResourceReference(StyleProperty,"DiscordButton");actions.Children.Add(transcode);footer.Children.Add(actions);Grid.SetRow(footer,2);page.Children.Add(footer);return page;
     }
     private UIElement SettingsView(bool dashboard)
     {
@@ -990,11 +990,11 @@ internal sealed class Shell : Window
         }
     }
 
-    private void ImportExternalVideo(){var picker=new Microsoft.Win32.OpenFileDialog{Title="Compress External Video",Filter="Video files|*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.avi;*.wmv;*.mpg;*.mpeg;*.ts;*.flv;*.ogv|All files|*.*",CheckFileExists=true,Multiselect=false};Window owner=home?.IsVisible==true?home:this;if(picker.ShowDialog(owner)==true)try{string path=ReadOnlyVideo.LocalFile(picker.FileName);ShowCompression(path,true,owner==home);}catch(Exception e){NotificationRequested?.Invoke(e.Message);}}
-    private void ShowCompression(string path,bool external,bool dashboard){if(quitting||editExports.ContainsKey(path))return;var host=dashboard&&home?.IsVisible==true?homeWorkspace:overlayRoot;if(host.Children.OfType<CompressionPrompt>().Any())return;CompressionPrompt? prompt=null;prompt=new CompressionPrompt(path,external,engine,()=>host.Children.Remove(prompt!),output=>NotificationRequested?.Invoke("Compressed copy saved: "+Path.GetFileName(output)),()=>ShowDiscordShare(path,external,dashboard));Panel.SetZIndex(prompt,200);host.Children.Add(prompt);}
+    private void ImportExternalVideo(){var picker=new Microsoft.Win32.OpenFileDialog{Title="Choose a video to send",Filter="Video files|*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.avi;*.wmv;*.mpg;*.mpeg;*.ts;*.flv;*.ogv|All files|*.*",CheckFileExists=true,Multiselect=false};Window owner=home?.IsVisible==true?home:this;if(picker.ShowDialog(owner)==true)try{string path=ReadOnlyVideo.LocalFile(picker.FileName);ShowDiscordShare(path,true,owner==home);}catch(Exception e){NotificationRequested?.Invoke(e.Message);}}
     // A real window, because typing does not work reliably in the in-game panel. Same approach as renaming a clip.
     private void ShowDiscordShare(string path,bool external,bool dashboard)
     {
+        if(quitting||editExports.ContainsKey(path))return;
         if(!dashboard||home?.IsVisible!=true){ShowHome();ShowHomeTab("Clips");}
         if(home is not null)new DiscordShareWindow(home,path,external).ShowDialog();
     }
@@ -1108,7 +1108,7 @@ internal sealed class Shell : Window
         if(enabled==uiObserved)return;uiObserved=enabled;
         if(enabled){engine.Changed+=uiEngineChanged;engine.ClipsChanged+=uiClipsChanged;}else{engine.Changed-=uiEngineChanged;engine.ClipsChanged-=uiClipsChanged;}
     }
-    private void ReleaseEditors(){clipViewer?.Close();foreach(var host in new[]{homeWorkspace,overlayRoot})foreach(var prompt in host.Children.OfType<CompressionPrompt>().ToArray())host.Children.Remove(prompt);listeningField?.CancelCapture();}
+    private void ReleaseEditors(){clipViewer?.Close();listeningField?.CancelCapture();}
     private void UpdateStates(){for(int i=qualityControls.Count-1;i>=0;i--)if(qualityControls[i].TryGetTarget(out var control))control.Refresh();else qualityControls.RemoveAt(i);foreach(var update in stateUpdates.Values)update();UpdateSaveButtons();for(int i=shortcutFields.Count-1;i>=0;i--)if(shortcutFields[i].TryGetTarget(out var field))field.RefreshText();else shortcutFields.RemoveAt(i);}
     public void ToggleOverlay(){if(overlayWanted)HidePanel();else ShowOverlay();}
     // An ordinary opaque window: a transparent one is copied back from the GPU for every
