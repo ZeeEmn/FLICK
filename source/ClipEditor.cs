@@ -286,7 +286,6 @@ internal sealed class ClipEditor : Grid
             var row=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,6,0,6)};row.Children.Add(keep);row.Children.Add(new TextBlock{Text=track.Title,Width=160,VerticalAlignment=VerticalAlignment.Center,Foreground=ThemePalette.Foreground});SliderDrag.Attach(level,14);row.Children.Add(level);audioTracks.Children.Add(row);keep.ToolTip="Keep this audio track in the saved edit.";
             keep.Click+=(_,_)=>ApplyPreviewVolume();level.ValueChanged+=(_,_)=>ApplyPreviewVolume();audio.Add((track,player,keep,level));ApplyPreviewVolume();player.Source=new Uri(file);player.Play();player.Pause();
         }
-        if(clip.Audio.Length>0)audioTracks.Children.Add(new TextBlock{Text="Select which audio tracks to save. Volume sliders affect preview playback.",FontSize=11,Foreground=ThemePalette.Muted,TextWrapping=TextWrapping.Wrap});
     }
     private void ApplyPreviewVolume()
     {

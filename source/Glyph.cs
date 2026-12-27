@@ -33,4 +33,17 @@ internal static class Glyph
         row.Children.Add(new TextBlock{Text=text,Margin=new Thickness(8,0,0,0),VerticalAlignment=VerticalAlignment.Center});
         return row;
     }
+
+    // A label followed by a small question mark that explains it on hover.
+    internal static StackPanel WithHelp(TextBlock label,string help)
+    {
+        var mark=new Border{Width=15,Height=15,CornerRadius=new CornerRadius(7.5),BorderBrush=ThemePalette.Muted,BorderThickness=new Thickness(1),
+            Background=Brushes.Transparent,Margin=new Thickness(6,0,0,0),VerticalAlignment=VerticalAlignment.Center,ToolTip=help,Cursor=System.Windows.Input.Cursors.Help,
+            Child=new TextBlock{Text="?",FontSize=9.5,FontWeight=FontWeights.Bold,Foreground=ThemePalette.Muted,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}};
+        ToolTipService.SetInitialShowDelay(mark,150);
+        System.Windows.Automation.AutomationProperties.SetHelpText(mark,help);
+        var row=new StackPanel{Orientation=Orientation.Horizontal};
+        row.Children.Add(label);row.Children.Add(mark);
+        return row;
+    }
 }

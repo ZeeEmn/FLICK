@@ -806,7 +806,7 @@ internal sealed class Shell : Window
         var shortcuts=Section("Shortcuts");
         shortcuts.Children.Add(Text("Open overlay shortcut",11));shortcuts.Children.Add(ShortcutInput(0));
         shortcuts.Children.Add(Text("FLICK It shortcut",11));shortcuts.Children.Add(ShortcutInput(1));
-        shortcuts.Children.Add(Text("Quick clip shortcut",11));
+        shortcuts.Children.Add(Glyph.WithHelp(Text("Quick clip shortcut",11),"Saves only the last few moments, without changing your main clip length."));
         var quickRow=new Grid();quickRow.ColumnDefinitions.Add(new());quickRow.ColumnDefinitions.Add(new(){Width=new GridLength(170)});
         quickRow.Children.Add(ShortcutInput(3));
         int[] quickLengths=new[]{0,15,30,60,120}.Append(preferences.QuickSeconds).Distinct().Order().ToArray();
@@ -814,13 +814,7 @@ internal sealed class Shell : Window
         System.Windows.Automation.AutomationProperties.SetName(quickLength,"Quick clip length");
         quickLength.SelectionChanged+=(_,_)=>{if(quickLength.SelectedIndex<0)return;preferences.QuickSeconds=quickLengths[quickLength.SelectedIndex];ShortcutApplyRequested?.Invoke(Shortcuts);SavePreferences();};
         Grid.SetColumn(quickLength,1);quickRow.Children.Add(quickLength);shortcuts.Children.Add(quickRow);
-        shortcuts.Children.Add(Text("Saves only the last few moments, without changing your main clip length.",11));
-        shortcuts.Children.Add(Text("Screenshot shortcut",11));shortcuts.Children.Add(ShortcutInput(2));
-        const string screenshotHelp=" saves a PNG of the capture display.";
-        var screenshotHint=Text(ScreenshotShortcut+screenshotHelp,11);
-        shortcuts.Children.Add(screenshotHint);
-        stateUpdates[dashboard?"home-screenshot-hint":"overlay-screenshot-hint"]=()=>screenshotHint.Text=ScreenshotShortcut+screenshotHelp;
-
+        shortcuts.Children.Add(Glyph.WithHelp(Text("Screenshot shortcut",11),"Saves a picture of the screen FLICK is recording."));shortcuts.Children.Add(ShortcutInput(2));
         var about=Section("About");
         void AddLink(string label,string url)
         {
