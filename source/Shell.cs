@@ -113,7 +113,10 @@ internal sealed class Shell : Window
     private readonly CancellationTokenSource updateLifetime=new();
     private readonly List<WeakReference<Button>> updateButtons=new();
     private UpdateResult? updateResult;
-    private bool updateBusy;
+    private bool updateBusy,quietCheck;
+    private readonly DispatcherTimer updateTimer=new(DispatcherPriority.Background){Interval=TimeSpan.FromMinutes(30)};
+    private Func<CancellationToken,Task<UpdateResult>> findUpdate=UpdateChecker.CheckAsync;
+    internal event Action<string>? UpdateFound;
     private Window? updateWindow;
     internal bool UpdateInstalling {get;private set;}
     private TaskCompletionSource? pendingReplaySave;
@@ -939,7 +942,7 @@ internal sealed class Shell : Window
     }
     private Button FeedbackButton(){var link=Button("Report Bug / Give Feedback",()=>{try{FeedbackLink.Open();}catch(Exception e){NotificationRequested?.Invoke(e.Message);}});link.Foreground=Muted;link.Background=Brushes.Transparent;link.BorderThickness=new Thickness(0);link.FontSize=10;link.Padding=new Thickness(8,6,8,6);link.Margin=new Thickness(0,0,22,8);link.HorizontalAlignment=HorizontalAlignment.Right;return link;}
     private Button UpdateButton(){var button=Button("",()=>_=CheckForUpdatesAsync(true));button.Background=Brushes.Transparent;button.BorderThickness=new Thickness(0);button.Padding=new Thickness(8,6,8,6);button.Margin=new Thickness(20,0,0,8);button.HorizontalAlignment=HorizontalAlignment.Left;button.FontSize=11;updateButtons.Add(new(button));RefreshUpdateButtons();return button;}
-    private void RefreshUpdateButtons(){for(int i=updateButtons.Count-1;i>=0;i--){if(!updateButtons[i].TryGetTarget(out var button)){updateButtons.RemoveAt(i);continue;}var row=new StackPanel{Orientation=Orientation.Horizontal};row.Children.Add(new System.Windows.Shapes.Path{Data=Geometry.Parse("M12,3 A6,6 0 1 0 14,10 M12,0 L12,4 L8,4"),Stroke=Muted,StrokeThickness=1.5,Width=15,Height=15,Stretch=Stretch.Uniform,Margin=new Thickness(0,0,7,0)});row.Children.Add(Text(updateBusy?"Checking for updates…":updateResult?.State==UpdateState.Available?"Update available":"Check for updates",11));button.Content=row;button.IsEnabled=!updateBusy;button.ToolTip=updateResult?.Message??"Check GitHub for a FLICK update.";}}
+    private void RefreshUpdateButtons(){for(int i=updateButtons.Count-1;i>=0;i--){if(!updateButtons[i].TryGetTarget(out var button)){updateButtons.RemoveAt(i);continue;}var row=new StackPanel{Orientation=Orientation.Horizontal};row.Children.Add(new System.Windows.Shapes.Path{Data=Geometry.Parse("M12,3 A6,6 0 1 0 14,10 M12,0 L12,4 L8,4"),Stroke=Muted,StrokeThickness=1.5,Width=15,Height=15,Stretch=Stretch.Uniform,Margin=new Thickness(0,0,7,0)});row.Children.Add(Text(updateBusy?"Checking for updates…":updateResult?.State==UpdateState.Available?"Update available":"Check for updates",11));if(updateResult?.State==UpdateState.Available&&!updateBusy){button.Background=ThemePalette.Accent;foreach(var part in row.Children){if(part is TextBlock words){words.Foreground=ThemePalette.OnAccent;words.FontWeight=FontWeights.Bold;}else if(part is System.Windows.Shapes.Shape icon)icon.Stroke=ThemePalette.OnAccent;}}else button.Background=Brushes.Transparent;button.Content=row;button.IsEnabled=!updateBusy;button.ToolTip=updateResult?.Message??"Check GitHub for a FLICK update.";}}
     public async Task CheckForUpdatesAsync(bool manual=false){
         if(inspection||quitting)return;
         if(manual&&updateWindow is {IsVisible:true}){updateWindow.Activate();return;}
@@ -949,6 +952,33 @@ internal sealed class Shell : Window
             if(manual)ShowUpdateWindow(result);
         }finally{updateBusy=false;if(!quitting)RefreshUpdateButtons();}
     }
+    // One small request to GitHub now and every 30 minutes. It runs off the interface thread, gives up after four
+    // seconds, never overlaps itself, and says nothing unless there is an update.
+    internal void StartUpdateChecks()
+    {
+        if(inspection||quitting||updateTimer.IsEnabled)return;
+        updateTimer.Tick+=(_,_)=>_=CheckQuietlyAsync();
+        updateTimer.Start();
+        _=CheckQuietlyAsync();
+    }
+    private async Task CheckQuietlyAsync()
+    {
+        if(quitting||quietCheck||updateBusy||UpdateInstalling||updateWindow is not null)return;
+        quietCheck=true;
+        try
+        {
+            var result=await findUpdate(updateLifetime.Token);
+            // A failed check, such as being offline, must not hide an update that was already found.
+            if(quitting||updateBusy||updateWindow is not null||result.State==UpdateState.Unavailable)return;
+            bool changed=updateResult?.State!=result.State||updateResult?.Tag!=result.Tag;
+            updateResult=result;
+            if(changed)RefreshUpdateButtons();
+            if(result.State==UpdateState.Available)UpdateFound?.Invoke(result.Message+" Click here to update.");
+        }
+        catch(Exception e){Log("Update check: "+e.Message);}
+        finally{quietCheck=false;}
+    }
+    internal void OpenFoundUpdate(){if(updateResult is {State:UpdateState.Available} found)ShowUpdateWindow(found);else ShowHome();}
     internal void ShowUpdateWindow(UpdateResult result)
     {
         if(quitting)return;
@@ -1166,7 +1196,7 @@ internal sealed class Shell : Window
     private IntPtr Hook(IntPtr h,int message,IntPtr w,IntPtr l,ref bool handled){if(message==0x21){handled=true;return new IntPtr(3);}return IntPtr.Zero;}
     public void SetHotkeyState(bool[] accepted){int taken=Array.IndexOf(accepted,false);hotkeyWarning=taken<0?"":new[]{"Overlay","FLICK It","Screenshot","Quick clip"}[taken]+" shortcut is in use";UpdateStates();}
     public async Task StopBeforeExitAsync(){quitting=true;armed=false;autoTimer.Stop();autoResumeTimer.Stop();listeningField?.CancelCapture();if(startupTask is not null)try{await startupTask.WaitAsync(TimeSpan.FromSeconds(20));}catch(Exception e){Log(e.Message);}await engine.StopAsync();await engine.FinishPendingSaveAsync();await Task.WhenAll(editExports.Values.Select(export=>export.Completion));quitting=true;home?.Close();}
-    public void Release(){quitting=true;if(!inspection)Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplaySettingsChanged;updateLifetime.Cancel();preferenceTimer.Stop();dismissTimer.Stop();autoTimer.Stop();autoResumeTimer.Stop();ReleaseEditors();ObserveUi(false);CancelPresentationReady();presentation?.Remove(this);home?.Close();}
+    public void Release(){quitting=true;updateTimer.Stop();if(!inspection)Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplaySettingsChanged;updateLifetime.Cancel();preferenceTimer.Stop();dismissTimer.Stop();autoTimer.Stop();autoResumeTimer.Stop();ReleaseEditors();ObserveUi(false);CancelPresentationReady();presentation?.Remove(this);home?.Close();}
     public static void OpenFolder(string? file=null){Directory.CreateDirectory(ReplayEngine.SaveFolder);var p=new ProcessStartInfo("explorer.exe"){UseShellExecute=true};p.ArgumentList.Add(file is null?ReplayEngine.SaveFolder:Path.GetDirectoryName(file)!);Process.Start(p);}
     private static void Log(string message){Directory.CreateDirectory(ReplayEngine.DataFolder);File.AppendAllText(Path.Combine(ReplayEngine.DataFolder,"ui.log"),DateTimeOffset.Now.ToString("O")+" "+message+Environment.NewLine);}
 }

@@ -57,9 +57,10 @@ internal sealed class App : System.Windows.Application
         menu.Items.Add("Exit",null,async(_,_)=>{if(shell.UpdateInstalling)return;await shell.StopBeforeExitAsync();Shutdown();});
         tray=new Forms.NotifyIcon{Text="FLICK - replay paused",Icon=new System.Drawing.Icon(Path.Combine(AppContext.BaseDirectory,"Assets","flick.ico")),Visible=true,ContextMenuStrip=menu};
 
-        string? notifiedClip=null;shell.SavedClipNotification+=path=>notifiedClip=path;
-        tray.BalloonTipClicked+=async(_,_)=>{if(notifiedClip is {} path)await shell.OpenSavedClipAsync(path);else shell.ShowHome();};
-        shell.NotificationRequested+=message=>tray.ShowBalloonTip(5000,"FLICK",message,Forms.ToolTipIcon.Info);
+        string? notifiedClip=null;bool notifiedUpdate=false;shell.SavedClipNotification+=path=>notifiedClip=path;
+        tray.BalloonTipClicked+=async(_,_)=>{if(notifiedUpdate)shell.OpenFoundUpdate();else if(notifiedClip is {} path)await shell.OpenSavedClipAsync(path);else shell.ShowHome();};
+        shell.NotificationRequested+=message=>{notifiedUpdate=false;tray.ShowBalloonTip(5000,"FLICK",message,Forms.ToolTipIcon.Info);};
+        shell.UpdateFound+=message=>{if(tray is not null&&SilentNotice.Show(tray,"FLICK update",message))notifiedUpdate=true;};
         engine.Changed+=message=>Dispatcher.BeginInvoke(()=>
         {
             UpdateHud();if(tray is not null)tray.Text=engine.Active?"FLICK - replay recording":"FLICK - replay paused";
@@ -70,7 +71,7 @@ internal sealed class App : System.Windows.Application
         if(UpdateInstaller.ReadResult() is {} installResult)
             Dispatcher.BeginInvoke(()=>shell.ShowUpdateWindow(new UpdateResult(UpdateState.Unavailable,installResult)));
         if(showPatchNotes is not null)Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background,showPatchNotes);
-        _=shell.CheckForUpdatesAsync();
+        shell.StartUpdateChecks();
     }
     private void ClearShortcuts(){if(messages is not null)for(int id=1;id<=Shell.ShortcutCount;id++)UnregisterHotKey(messages.Handle,id);}
     // Order: overlay, FLICK It, screenshot, quick clip. Returns which ones Windows accepted. An empty one is switched off.
