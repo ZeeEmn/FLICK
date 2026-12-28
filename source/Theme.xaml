@@ -311,6 +311,36 @@
     <Setter Property="Padding" Value="6" />
   </Style>
   <!-- Small tool buttons. No animation clocks, because a full clip library shows hundreds of them. -->
+  <Style x:Key="PlayButton" TargetType="Button">
+    <Setter Property="Cursor" Value="Hand" /><Setter Property="Width" Value="54" /><Setter Property="Height" Value="54" />
+    <Setter Property="Foreground" Value="{DynamicResource ThemeOnAccent}" /><Setter Property="Background" Value="{DynamicResource ThemeAccent}" />
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+      <Grid><Ellipse x:Name="Face" Fill="{TemplateBinding Background}" />
+        <Ellipse x:Name="Ring" Stroke="{DynamicResource ThemeText}" StrokeThickness="2" Opacity="0" />
+        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" /></Grid>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Opacity" Value="0.86" /></Trigger>
+        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Ring" Property="Opacity" Value="0.8" /></Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Face" Property="Opacity" Value="0.4" /></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="ScrubberSlider" TargetType="Slider">
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
+      <Border Background="{TemplateBinding Background}">
+        <Track x:Name="PART_Track" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}" Value="{TemplateBinding Value}" VerticalAlignment="Center">
+          <Track.DecreaseRepeatButton><RepeatButton Focusable="False"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton">
+            <Border Height="6" CornerRadius="3,0,0,3" Background="{DynamicResource ThemeAccent}" /></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
+          <Track.Thumb><Thumb Width="16" Height="26" Panel.ZIndex="1"><Thumb.Template><ControlTemplate TargetType="Thumb">
+            <Grid><Border Height="6" Width="8" HorizontalAlignment="Left" Background="{DynamicResource ThemeAccent}" /><Border Height="6" Width="8" HorizontalAlignment="Right" Background="{DynamicResource ThemeSecondary}" />
+              <Ellipse x:Name="Halo" Width="26" Height="26" Margin="-5,0" Fill="{DynamicResource ThemeAccent}" Opacity="0.4" />
+              <Ellipse Width="16" Height="16" Fill="{DynamicResource ThemeText}" /></Grid></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+          <Track.IncreaseRepeatButton><RepeatButton Focusable="False"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton">
+            <Border Height="6" CornerRadius="0,3,3,0" Background="{DynamicResource ThemeSecondary}" /></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>
+        </Track>
+      </Border>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style x:Key="ToolButton" TargetType="Button">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Cursor" Value="Hand" />

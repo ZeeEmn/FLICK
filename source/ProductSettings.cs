@@ -25,6 +25,9 @@ internal sealed class ProductSettings
     public string PanelShortcut {get;set;}="Alt + Z";
     public string SaveShortcut {get;set;}="Alt + F10";
     public string ScreenshotShortcut {get;set;}="Alt + 0";
+    public string QuickShortcut {get;set;}="Alt + F9";
+    // Seconds saved by the quick shortcut. Zero turns it off.
+    public int QuickSeconds {get;set;}=30;
     public bool LaunchOnLogin {get;set;}=true;
     public bool AutoResumeReplay {get;set;}
     internal void Normalize(){
@@ -40,8 +43,9 @@ internal sealed class ProductSettings
         Seconds=Math.Clamp(Seconds,1,300);
         if(InputId?.Length>2048)InputId=null;
         var used=new HashSet<(uint,uint)>();
-        string Unique(string value,string fallback){foreach(string candidate in new[]{value,fallback,"Alt + Z","Alt + F10","Alt + 0","Ctrl + Alt + F12","Ctrl + Shift + F12"})try{if(candidate.Length<=64&&used.Add(Shortcut.Parse(candidate)))return candidate;}catch(FormatException){}catch(NullReferenceException){}throw new InvalidOperationException("No valid shortcut available.");}
-        PanelShortcut=Unique(PanelShortcut,"Alt + Z");SaveShortcut=Unique(SaveShortcut,"Alt + F10");ScreenshotShortcut=Unique(ScreenshotShortcut,"Alt + 0");
+        string Unique(string value,string fallback){foreach(string candidate in new[]{value,fallback,"Alt + Z","Alt + F10","Alt + 0","Ctrl + Alt + F12","Ctrl + Shift + F12","Ctrl + Alt + F11"})try{if(candidate.Length<=64&&used.Add(Shortcut.Parse(candidate)))return candidate;}catch(FormatException){}catch(NullReferenceException){}throw new InvalidOperationException("No valid shortcut available.");}
+        PanelShortcut=Unique(PanelShortcut,"Alt + Z");SaveShortcut=Unique(SaveShortcut,"Alt + F10");ScreenshotShortcut=Unique(ScreenshotShortcut,"Alt + 0");QuickShortcut=Unique(QuickShortcut,"Alt + F9");
+        QuickSeconds=Math.Clamp(QuickSeconds,0,300);
     }
     internal static ProductSettings Load(){
         var value=new ProductSettings();try{string file=Path.Combine(ReplayEngine.DataFolder,"preferences.json");if(new FileInfo(file).Length<=65536)value=JsonSerializer.Deserialize<ProductSettings>(File.ReadAllText(file),new JsonSerializerOptions{MaxDepth=16})??value;}catch{}

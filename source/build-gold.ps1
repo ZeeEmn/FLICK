@@ -1,4 +1,4 @@
-param([string]$MsysRoot='C:/msys64',[string]$OutputDirectory=(Join-Path $PSScriptRoot '../build/FLICK-1.4.0'),[switch]$ReuseNativeConfigure,[string]$DotNet='dotnet',[switch]$IncludeWgcBeta)
+param([string]$MsysRoot='C:/msys64',[string]$OutputDirectory=(Join-Path $PSScriptRoot '../build/FLICK-1.5.0'),[switch]$ReuseNativeConfigure,[string]$DotNet='dotnet',[switch]$IncludeWgcBeta)
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath($PSScriptRoot)
 $output=[IO.Path]::GetFullPath($OutputDirectory)

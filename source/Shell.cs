@@ -26,7 +26,7 @@ internal sealed class Shell : Window
     private ShortcutField? listeningField;
     private Action<string>? uiEngineChanged;private Action? uiClipsChanged;
     private bool uiObserved;private int refreshQueued;
-    public event Func<string,string,string,bool>? ShortcutApplyRequested;
+    public event Func<string[],bool[]>? ShortcutApplyRequested;
     public event Action<bool>? ShortcutCaptureStateChanged;
     public event Action<string>? SavedClipNotification;
     internal event Action? ViewSettingsChanged;
@@ -113,13 +113,20 @@ internal sealed class Shell : Window
     private readonly CancellationTokenSource updateLifetime=new();
     private readonly List<WeakReference<Button>> updateButtons=new();
     private UpdateResult? updateResult;
-    private bool updateBusy;
+    private bool updateBusy,quietCheck;
+    private readonly DispatcherTimer updateTimer=new(DispatcherPriority.Background){Interval=TimeSpan.FromMinutes(30)};
+    private Func<CancellationToken,Task<UpdateResult>> findUpdate=UpdateChecker.CheckAsync;
+    internal event Action<string>? UpdateFound;
     private Window? updateWindow;
     internal bool UpdateInstalling {get;private set;}
     private TaskCompletionSource? pendingReplaySave;
     public string PanelShortcut=>preferences.PanelShortcut;
     public string SaveShortcut=>preferences.SaveShortcut;
     public string ScreenshotShortcut=>preferences.ScreenshotShortcut;
+    internal const int ShortcutCount=4;
+    private string[] AllShortcuts=>[PanelShortcut,SaveShortcut,ScreenshotShortcut,preferences.QuickShortcut];
+    // What to register with Windows. The quick shortcut is left free for other apps while it is off.
+    internal string[] Shortcuts=>preferences.QuickSeconds>0?AllShortcuts:[..AllShortcuts[..3],""];
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window,out uint process);
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
@@ -139,9 +146,9 @@ internal sealed class Shell : Window
         var grid=new Grid();grid.RowDefinitions.Add(new(){Height=GridLength.Auto});grid.RowDefinitions.Add(new());grid.RowDefinitions.Add(new(){Height=GridLength.Auto});
         grid.Children.Add(Header(false));Grid.SetRow(overlayBody,1);overlayBody.Margin=new Thickness(20);grid.Children.Add(overlayBody);
         var footer=new StackPanel{Margin=new Thickness(20)};var save=SaveButton();save.Height=46;footer.Children.Add(save);
-        var pause=Button("Pause replay",()=>_=ToggleReplayAsync());footer.Children.Add(pause);
+        var pause=Button("",()=>_=ToggleReplayAsync());footer.Children.Add(pause);
         var status=Text("",11);status.Foreground=Muted;footer.Children.Add(status);
-        stateUpdates["footer"]=()=>{pause.Content=armed?"Pause replay":"Resume replay";status.Text=hotkeyWarning.Length>0?hotkeyWarning:engine.Active?(engine.Reconnecting?"Reconnecting to your display…":"Replay ready"):armed?captureNotice:"Replay paused";};
+        stateUpdates["footer"]=()=>{SetPauseContent(pause);status.Text=hotkeyWarning.Length>0?hotkeyWarning:engine.Active?(engine.Reconnecting?"Reconnecting to your display…":"Replay ready"):armed?captureNotice:"Replay paused";};
         Grid.SetRow(footer,2);grid.Children.Add(footer);overlaySurface.Child=grid;
         overlayRoot.Children.Add(new Border{ClipToBounds=true,Child=overlaySurface});Content=overlayRoot;
         SourceInitialized+=(_,_)=>{
@@ -259,7 +266,7 @@ internal sealed class Shell : Window
     private UIElement Tabs(bool dashboard)
     {
         var row=new StackPanel{Orientation=Orientation.Horizontal};
-        foreach(string name in new[]{"Capture","Clips","Settings"}){var b=Button(name,()=>{if(dashboard)ShowHomeTab(name);else ShowTab(name);});b.Padding=new Thickness(16,10,16,10);b.Background=(dashboard?homeTab:tab)==name?Brush("#1B2026"):Brushes.Transparent;b.Foreground=(dashboard?homeTab:tab)==name?ThemePalette.Foreground:Muted;b.BorderBrush=Brushes.Transparent;if(dashboard)homeTabs[name]=b;row.Children.Add(b);}return row;
+        foreach(string name in new[]{"Capture","Clips","Settings"}){var b=Button(name,()=>{if(dashboard)ShowHomeTab(name);else ShowTab(name);});b.Content=Glyph.Labelled(name=="Capture"?Glyph.Capture:name=="Clips"?Glyph.Clips:Glyph.Settings,name);System.Windows.Automation.AutomationProperties.SetName(b,name);b.Padding=new Thickness(16,10,16,10);b.Background=(dashboard?homeTab:tab)==name?Brush("#1B2026"):Brushes.Transparent;b.Foreground=(dashboard?homeTab:tab)==name?ThemePalette.Foreground:Muted;b.BorderBrush=Brushes.Transparent;if(dashboard)homeTabs[name]=b;row.Children.Add(b);}return row;
     }
     private UIElement Page(bool dashboard,string name)
     {
@@ -374,7 +381,7 @@ internal sealed class Shell : Window
         if(dashboard){
             var summary=new Grid{Margin=new Thickness(0,4,20,0)};summary.RowDefinitions.Add(new());summary.RowDefinitions.Add(new(){Height=GridLength.Auto});summary.RowDefinitions.Add(new(){Height=GridLength.Auto});
             summary.Children.Add(new LiveCommandCanvas(engine,MuteLane,CreateQualityControls(),CaptureDisplayPicker(true)));
-            var actions=new Grid();actions.ColumnDefinitions.Add(new());actions.ColumnDefinitions.Add(new(){Width=GridLength.Auto});var save=SaveButton();save.Height=42;actions.Children.Add(save);var pause=Button("",()=>_=ToggleReplayAsync());stateUpdates["home-pause"]=()=>pause.Content=armed?"Pause replay":"Resume replay";stateUpdates["home-pause"]();Grid.SetColumn(pause,1);actions.Children.Add(pause);Grid.SetRow(actions,1);summary.Children.Add(actions);
+            var actions=new Grid();actions.ColumnDefinitions.Add(new());actions.ColumnDefinitions.Add(new(){Width=GridLength.Auto});var save=SaveButton();save.Height=42;actions.Children.Add(save);var pause=Button("",()=>_=ToggleReplayAsync());stateUpdates["home-pause"]=()=>SetPauseContent(pause);stateUpdates["home-pause"]();Grid.SetColumn(pause,1);actions.Children.Add(pause);Grid.SetRow(actions,1);summary.Children.Add(actions);
             var recent=new StackPanel{Margin=new Thickness(0,12,0,0)};recent.Children.Add(Text("Recent clips",16));recent.Children.Add(ClipsView(true,3));Grid.SetRow(recent,2);summary.Children.Add(recent);columns.Children.Add(summary);
         }
         Grid.SetRow(columns,1);root.Children.Add(columns);return root;
@@ -802,12 +809,15 @@ internal sealed class Shell : Window
         var shortcuts=Section("Shortcuts");
         shortcuts.Children.Add(Text("Open overlay shortcut",11));shortcuts.Children.Add(ShortcutInput(0));
         shortcuts.Children.Add(Text("FLICK It shortcut",11));shortcuts.Children.Add(ShortcutInput(1));
-        shortcuts.Children.Add(Text("Screenshot shortcut",11));shortcuts.Children.Add(ShortcutInput(2));
-        const string screenshotHelp=" saves a PNG of the capture display.";
-        var screenshotHint=Text(ScreenshotShortcut+screenshotHelp,11);
-        shortcuts.Children.Add(screenshotHint);
-        stateUpdates[dashboard?"home-screenshot-hint":"overlay-screenshot-hint"]=()=>screenshotHint.Text=ScreenshotShortcut+screenshotHelp;
-
+        shortcuts.Children.Add(Glyph.WithHelp(Text("Quick clip shortcut",11),"Saves only the last few moments, without changing your main clip length."));
+        var quickRow=new Grid();quickRow.ColumnDefinitions.Add(new());quickRow.ColumnDefinitions.Add(new(){Width=new GridLength(170)});
+        quickRow.Children.Add(ShortcutInput(3));
+        int[] quickLengths=new[]{0,15,30,60,120}.Append(preferences.QuickSeconds).Distinct().Order().ToArray();
+        var quickLength=new ComboBox{ItemsSource=quickLengths.Select(n=>n==0?"Off":"Last "+Duration(n)).ToArray(),SelectedIndex=Array.IndexOf(quickLengths,preferences.QuickSeconds),Margin=new Thickness(8,0,0,0)};
+        System.Windows.Automation.AutomationProperties.SetName(quickLength,"Quick clip length");
+        quickLength.SelectionChanged+=(_,_)=>{if(quickLength.SelectedIndex<0)return;preferences.QuickSeconds=quickLengths[quickLength.SelectedIndex];ShortcutApplyRequested?.Invoke(Shortcuts);SavePreferences();};
+        Grid.SetColumn(quickLength,1);quickRow.Children.Add(quickLength);shortcuts.Children.Add(quickRow);
+        shortcuts.Children.Add(Glyph.WithHelp(Text("Screenshot shortcut",11),"Saves a picture of the screen FLICK is recording."));shortcuts.Children.Add(ShortcutInput(2));
         var about=Section("About");
         void AddLink(string label,string url)
         {
@@ -932,7 +942,7 @@ internal sealed class Shell : Window
     }
     private Button FeedbackButton(){var link=Button("Report Bug / Give Feedback",()=>{try{FeedbackLink.Open();}catch(Exception e){NotificationRequested?.Invoke(e.Message);}});link.Foreground=Muted;link.Background=Brushes.Transparent;link.BorderThickness=new Thickness(0);link.FontSize=10;link.Padding=new Thickness(8,6,8,6);link.Margin=new Thickness(0,0,22,8);link.HorizontalAlignment=HorizontalAlignment.Right;return link;}
     private Button UpdateButton(){var button=Button("",()=>_=CheckForUpdatesAsync(true));button.Background=Brushes.Transparent;button.BorderThickness=new Thickness(0);button.Padding=new Thickness(8,6,8,6);button.Margin=new Thickness(20,0,0,8);button.HorizontalAlignment=HorizontalAlignment.Left;button.FontSize=11;updateButtons.Add(new(button));RefreshUpdateButtons();return button;}
-    private void RefreshUpdateButtons(){for(int i=updateButtons.Count-1;i>=0;i--){if(!updateButtons[i].TryGetTarget(out var button)){updateButtons.RemoveAt(i);continue;}var row=new StackPanel{Orientation=Orientation.Horizontal};row.Children.Add(new System.Windows.Shapes.Path{Data=Geometry.Parse("M12,3 A6,6 0 1 0 14,10 M12,0 L12,4 L8,4"),Stroke=Muted,StrokeThickness=1.5,Width=15,Height=15,Stretch=Stretch.Uniform,Margin=new Thickness(0,0,7,0)});row.Children.Add(Text(updateBusy?"Checking for updates…":updateResult?.State==UpdateState.Available?"Update available":"Check for updates",11));button.Content=row;button.IsEnabled=!updateBusy;button.ToolTip=updateResult?.Message??"Check GitHub for a FLICK update.";}}
+    private void RefreshUpdateButtons(){for(int i=updateButtons.Count-1;i>=0;i--){if(!updateButtons[i].TryGetTarget(out var button)){updateButtons.RemoveAt(i);continue;}var row=new StackPanel{Orientation=Orientation.Horizontal};row.Children.Add(new System.Windows.Shapes.Path{Data=Geometry.Parse("M12,3 A6,6 0 1 0 14,10 M12,0 L12,4 L8,4"),Stroke=Muted,StrokeThickness=1.5,Width=15,Height=15,Stretch=Stretch.Uniform,Margin=new Thickness(0,0,7,0)});row.Children.Add(Text(updateBusy?"Checking for updates…":updateResult?.State==UpdateState.Available?"Update available":"Check for updates",11));if(updateResult?.State==UpdateState.Available&&!updateBusy){button.Background=ThemePalette.Accent;foreach(var part in row.Children){if(part is TextBlock words){words.Foreground=ThemePalette.OnAccent;words.FontWeight=FontWeights.Bold;}else if(part is System.Windows.Shapes.Shape icon)icon.Stroke=ThemePalette.OnAccent;}}else button.Background=Brushes.Transparent;button.Content=row;button.IsEnabled=!updateBusy;button.ToolTip=updateResult?.Message??"Check GitHub for a FLICK update.";}}
     public async Task CheckForUpdatesAsync(bool manual=false){
         if(inspection||quitting)return;
         if(manual&&updateWindow is {IsVisible:true}){updateWindow.Activate();return;}
@@ -942,6 +952,33 @@ internal sealed class Shell : Window
             if(manual)ShowUpdateWindow(result);
         }finally{updateBusy=false;if(!quitting)RefreshUpdateButtons();}
     }
+    // One small request to GitHub now and every 30 minutes. It runs off the interface thread, gives up after four
+    // seconds, never overlaps itself, and says nothing unless there is an update.
+    internal void StartUpdateChecks()
+    {
+        if(inspection||quitting||updateTimer.IsEnabled)return;
+        updateTimer.Tick+=(_,_)=>_=CheckQuietlyAsync();
+        updateTimer.Start();
+        _=CheckQuietlyAsync();
+    }
+    private async Task CheckQuietlyAsync()
+    {
+        if(quitting||quietCheck||updateBusy||UpdateInstalling||updateWindow is not null)return;
+        quietCheck=true;
+        try
+        {
+            var result=await findUpdate(updateLifetime.Token);
+            // A failed check, such as being offline, must not hide an update that was already found.
+            if(quitting||updateBusy||updateWindow is not null||result.State==UpdateState.Unavailable)return;
+            bool changed=updateResult?.State!=result.State||updateResult?.Tag!=result.Tag;
+            updateResult=result;
+            if(changed)RefreshUpdateButtons();
+            if(result.State==UpdateState.Available)UpdateFound?.Invoke(result.Message+" Click here to update.");
+        }
+        catch(Exception e){Log("Update check: "+e.Message);}
+        finally{quietCheck=false;}
+    }
+    internal void OpenFoundUpdate(){if(updateResult is {State:UpdateState.Available} found)ShowUpdateWindow(found);else ShowHome();}
     internal void ShowUpdateWindow(UpdateResult result)
     {
         if(quitting)return;
@@ -999,14 +1036,15 @@ internal sealed class Shell : Window
         if(home is not null)new DiscordShareWindow(home,path,external).ShowDialog();
     }
     private TextBox ShortcutInput(int kind){
-        var box=new ShortcutField(()=>kind==0?PanelShortcut:kind==1?SaveShortcut:ScreenshotShortcut,async value=>{
-            string oldPanel=PanelShortcut,oldSave=SaveShortcut,oldScreenshot=ScreenshotShortcut;
-            string newPanel=kind==0?value:oldPanel,newSave=kind==1?value:oldSave,newScreenshot=kind==2?value:oldScreenshot;
-            if(new[]{Shortcut.Parse(newPanel),Shortcut.Parse(newSave),Shortcut.Parse(newScreenshot)}.Distinct().Count()!=3)throw new InvalidOperationException("Shortcuts must be different.");
-            if(ShortcutApplyRequested?.Invoke(newPanel,newSave,newScreenshot)==false){ShortcutApplyRequested?.Invoke(oldPanel,oldSave,oldScreenshot);return false;}
-            preferences.PanelShortcut=newPanel;preferences.SaveShortcut=newSave;preferences.ScreenshotShortcut=newScreenshot;
+        var box=new ShortcutField(()=>AllShortcuts[kind],async value=>{
+            string[] old=AllShortcuts,changed=AllShortcuts;changed[kind]=value;
+            if(changed.Select(Shortcut.Parse).Distinct().Count()!=ShortcutCount)throw new InvalidOperationException("Shortcuts must be different.");
+            void Store(string[] keys){preferences.PanelShortcut=keys[0];preferences.SaveShortcut=keys[1];preferences.ScreenshotShortcut=keys[2];preferences.QuickShortcut=keys[3];}
+            Store(changed);
+            // Only the edited shortcut has to be free, so one that is already taken does not block changing the others.
+            if(ShortcutApplyRequested?.Invoke(Shortcuts) is {} accepted&&!accepted[kind]){Store(old);ShortcutApplyRequested?.Invoke(Shortcuts);return false;}
             try{if(!inspection)await Task.Run(preferences.Save);ShortcutsChanged?.Invoke(PanelShortcut,SaveShortcut);UpdateStates();return true;}
-            catch{preferences.PanelShortcut=oldPanel;preferences.SaveShortcut=oldSave;preferences.ScreenshotShortcut=oldScreenshot;ShortcutApplyRequested?.Invoke(oldPanel,oldSave,oldScreenshot);throw;}
+            catch{Store(old);ShortcutApplyRequested?.Invoke(Shortcuts);throw;}
         },(field,active)=>{
             if(active){if(listeningField!=field)listeningField?.CancelCapture();listeningField=field;ShortcutCaptureStateChanged?.Invoke(true);if(Window.GetWindow(field)==this){OverlayWindow.SetMouseOnly(this,false);Activate();}}
             else if(listeningField==field){listeningField=null;ShortcutCaptureStateChanged?.Invoke(false);OverlayWindow.SetMouseOnly(this,true);}
@@ -1052,12 +1090,20 @@ internal sealed class Shell : Window
         }
     }
     internal bool CanSaveReplay=>armed&&!changing&&engine.Active&&!quitting;
+    // Rebuilt only when the state flips, because this runs on every status refresh.
+    private void SetPauseContent(Button button)
+    {
+        string text=armed?"Pause":"Resume";
+        if(Equals(button.Tag,text))return;
+        button.Tag=text;button.Content=Glyph.Labelled(armed?Glyph.Pause:Glyph.Play,text,!armed);
+        button.ToolTip=armed?"Pause replay":"Resume replay";System.Windows.Automation.AutomationProperties.SetName(button,text+" replay");
+    }
     private ReplaySaveButton SaveButton(){saveButtons.RemoveAll(w=>!w.TryGetTarget(out _));var button=new ReplaySaveButton(()=>_=SaveClipAsync(),()=>preferences.SaveShortcut);button.SetAvailable(CanSaveReplay);button.SetState(saveState);saveButtons.Add(new(button));return button;}
     private void UpdateSaveButtons(){for(int i=saveButtons.Count-1;i>=0;i--)if(saveButtons[i].TryGetTarget(out var button)){button.SetAvailable(CanSaveReplay);button.SetState(saveState);}else saveButtons.RemoveAt(i);}
-    public async Task SaveClipAsync(){
+    public async Task SaveClipAsync(int? length=null){
         if(!CanSaveReplay){NotificationRequested?.Invoke(!armed?"Resume replay before saving a clip.":"Replay is not ready. Please try again shortly.");return;}
         if(!saveAdmission.TryEnter())return;pendingReplaySave=new(TaskCreationOptions.RunContinuationsAsynchronously);Guid request=saveRequest=Guid.NewGuid();saveState=1;UpdateSaveButtons();bool saved=false;
-        try{if(changing)throw new InvalidOperationException("Capture is recovering. Please try again shortly.");string file=await Task.Run(()=>engine.SaveAsync(preferences.Seconds,request));saved=true;saveState=2;if(!quitting){SavedClipNotification?.Invoke(file);NotificationRequested?.Invoke("Replay saved: "+Path.GetFileName(file));}}
+        try{if(changing)throw new InvalidOperationException("Capture is recovering. Please try again shortly.");string file=await Task.Run(()=>engine.SaveAsync(length??preferences.Seconds,request));saved=true;saveState=2;if(!quitting){SavedClipNotification?.Invoke(file);NotificationRequested?.Invoke("Replay saved: "+Path.GetFileName(file));}}
         catch(Exception e){saveState=0;NotificationRequested?.Invoke(e.Message);}finally{saveAdmission.Exit();pendingReplaySave.TrySetResult();pendingReplaySave=null;UpdateSaveButtons();}
         if(saved){await Task.Delay(1200);if(!quitting&&saveRequest==request){saveState=0;UpdateSaveButtons();}}
     }
@@ -1148,9 +1194,9 @@ internal sealed class Shell : Window
         transition++;presentation?.Remove(this);overlaySurface.Opacity=0;Hide();
     }
     private IntPtr Hook(IntPtr h,int message,IntPtr w,IntPtr l,ref bool handled){if(message==0x21){handled=true;return new IntPtr(3);}return IntPtr.Zero;}
-    public void SetHotkeyState(bool panel,bool save,bool screenshot){hotkeyWarning=!panel?"Overlay shortcut is in use":!save?"FLICK It shortcut is in use":!screenshot?"Screenshot shortcut is in use":"";UpdateStates();}
+    public void SetHotkeyState(bool[] accepted){int taken=Array.IndexOf(accepted,false);hotkeyWarning=taken<0?"":new[]{"Overlay","FLICK It","Screenshot","Quick clip"}[taken]+" shortcut is in use";UpdateStates();}
     public async Task StopBeforeExitAsync(){quitting=true;armed=false;autoTimer.Stop();autoResumeTimer.Stop();listeningField?.CancelCapture();if(startupTask is not null)try{await startupTask.WaitAsync(TimeSpan.FromSeconds(20));}catch(Exception e){Log(e.Message);}await engine.StopAsync();await engine.FinishPendingSaveAsync();await Task.WhenAll(editExports.Values.Select(export=>export.Completion));quitting=true;home?.Close();}
-    public void Release(){quitting=true;if(!inspection)Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplaySettingsChanged;updateLifetime.Cancel();preferenceTimer.Stop();dismissTimer.Stop();autoTimer.Stop();autoResumeTimer.Stop();ReleaseEditors();ObserveUi(false);CancelPresentationReady();presentation?.Remove(this);home?.Close();}
+    public void Release(){quitting=true;updateTimer.Stop();if(!inspection)Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplaySettingsChanged;updateLifetime.Cancel();preferenceTimer.Stop();dismissTimer.Stop();autoTimer.Stop();autoResumeTimer.Stop();ReleaseEditors();ObserveUi(false);CancelPresentationReady();presentation?.Remove(this);home?.Close();}
     public static void OpenFolder(string? file=null){Directory.CreateDirectory(ReplayEngine.SaveFolder);var p=new ProcessStartInfo("explorer.exe"){UseShellExecute=true};p.ArgumentList.Add(file is null?ReplayEngine.SaveFolder:Path.GetDirectoryName(file)!);Process.Start(p);}
     private static void Log(string message){Directory.CreateDirectory(ReplayEngine.DataFolder);File.AppendAllText(Path.Combine(ReplayEngine.DataFolder,"ui.log"),DateTimeOffset.Now.ToString("O")+" "+message+Environment.NewLine);}
 }

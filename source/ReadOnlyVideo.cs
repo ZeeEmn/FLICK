@@ -6,8 +6,10 @@ internal static class ReadOnlyVideo
 {
     internal static string LocalFile(string path){string full=LocalPaths.Require(path);if(!File.Exists(full))throw new FileNotFoundException("The video was not found.",full);for(FileSystemInfo? item=new FileInfo(full);item is not null;item=item is FileInfo file?file.Directory:((DirectoryInfo)item).Parent)if((item.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException("Choose a local video without file or directory links.");return full;}
     internal static async Task<ClipFiles.Info> ProbeAsync(string path,CancellationToken cancellation=default){
-        path=LocalFile(path);string json=await ReplayEngine.RunToolAsync("ffprobe",new[]{"-v","error","-show_entries","format=duration:stream=index,codec_type,width,height:stream_tags=title,handler_name","-of","json",path},TimeSpan.FromSeconds(30),cancellation);
+        path=LocalFile(path);string json=await ReplayEngine.RunToolAsync("ffprobe",new[]{"-v","error","-show_entries","format=duration,format_name:stream=index,codec_type,width,height:stream_tags=title,handler_name","-of","json",path},TimeSpan.FromSeconds(30),cancellation);
         using var doc=JsonDocument.Parse(json);
+        // A playlist pretending to be a video could pull in other files from this PC.
+        if(doc.RootElement.GetProperty("format").TryGetProperty("format_name",out var kind)&&kind.GetString() is "concat")throw new InvalidDataException("The selected file is a playlist, not a video.");
         double duration=double.Parse(doc.RootElement.GetProperty("format").GetProperty("duration").GetString()!,CultureInfo.InvariantCulture);
         var streams=doc.RootElement.GetProperty("streams").EnumerateArray().ToArray();
         var video=streams.FirstOrDefault(s=>s.GetProperty("codec_type").GetString()=="video");
