@@ -64,7 +64,7 @@ static class Program
             var preferences=Activator.CreateInstance(Type("ProductSettings"),true)!;
             bool editable=false;int applications=0;
             Func<Task> apply=()=>{applications++;return Task.CompletedTask;};
-            StackPanel Create()=>(StackPanel)Activator.CreateInstance(Type("QualityControls"),I,null,new object[]{preferences,(Func<bool>)(()=>editable),apply},null)!;
+            StackPanel Create()=>(StackPanel)Activator.CreateInstance(Type("QualityControls"),I,null,new object[]{preferences,(Func<bool>)(()=>editable),apply,false},null)!;
             var home=Create();var sidebar=Create();
             object Field(object obj,string name)=>obj.GetType().GetField(name,I)!.GetValue(obj)!;
             void Refresh(object obj)=>obj.GetType().GetMethod("Refresh",I)!.Invoke(obj,null);

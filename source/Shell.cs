@@ -15,7 +15,7 @@ using Orientation=System.Windows.Controls.Orientation;
 
 namespace Flick;
 // Two independent views share one recorder. Rendering and polling stop while hidden.
-internal sealed class Shell : Window
+internal sealed partial class Shell : Window
 {
     private readonly ReplayEngine engine;
     private readonly SaveAdmission saveAdmission=new();
@@ -123,10 +123,10 @@ internal sealed class Shell : Window
     public string PanelShortcut=>preferences.PanelShortcut;
     public string SaveShortcut=>preferences.SaveShortcut;
     public string ScreenshotShortcut=>preferences.ScreenshotShortcut;
-    internal const int ShortcutCount=4;
-    private string[] AllShortcuts=>[PanelShortcut,SaveShortcut,ScreenshotShortcut,preferences.QuickShortcut];
+    internal const int ShortcutCount=5;
+    private string[] AllShortcuts=>[PanelShortcut,SaveShortcut,ScreenshotShortcut,preferences.QuickShortcut,preferences.RecordShortcut];
     // What to register with Windows. The quick shortcut is left free for other apps while it is off.
-    internal string[] Shortcuts=>preferences.QuickSeconds>0?AllShortcuts:[..AllShortcuts[..3],""];
+    internal string[] Shortcuts=>preferences.QuickSeconds>0?AllShortcuts:[..AllShortcuts[..3],"",..AllShortcuts[4..]];
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window,out uint process);
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
@@ -148,7 +148,7 @@ internal sealed class Shell : Window
         var footer=new StackPanel{Margin=new Thickness(20)};var save=SaveButton();save.Height=46;footer.Children.Add(save);
         var pause=Button("",()=>_=ToggleReplayAsync());footer.Children.Add(pause);
         var status=Text("",11);status.Foreground=Muted;footer.Children.Add(status);
-        stateUpdates["footer"]=()=>{SetPauseContent(pause);status.Text=hotkeyWarning.Length>0?hotkeyWarning:engine.Active?(engine.Reconnecting?"Reconnecting to your display…":"Replay ready"):armed?captureNotice:"Replay paused";};
+        stateUpdates["footer"]=()=>{SetPauseContent(pause);status.Text=hotkeyWarning.Length>0?hotkeyWarning:recorder.Active?"Recording your screen. Instant replay is off.":engine.Active?(engine.Reconnecting?"Reconnecting to your display…":"Replay ready"):armed?captureNotice:"Replay paused";};
         Grid.SetRow(footer,2);grid.Children.Add(footer);overlaySurface.Child=grid;
         overlayRoot.Children.Add(new Border{ClipToBounds=true,Child=overlaySurface});Content=overlayRoot;
         SourceInitialized+=(_,_)=>{
@@ -180,12 +180,13 @@ internal sealed class Shell : Window
             await ToggleReplayAsync();
         };
         uiEngineChanged=message=>Dispatcher.BeginInvoke(()=>{if(!quitting&&(IsVisible||home?.IsVisible==true))UpdateStates();});
-        uiClipsChanged=()=>{if(quitting||Dispatcher.HasShutdownStarted||Interlocked.Exchange(ref refreshQueued,1)!=0)return;Dispatcher.BeginInvoke(DispatcherPriority.Background,()=>{Interlocked.Exchange(ref refreshQueued,0);if(quitting)return;if(home?.IsVisible==true&&homeTab is "Clips" or "Capture")ShowHomeTab(homeTab);if(IsVisible&&tab=="Clips")ShowTab("Clips");});};
+        uiClipsChanged=()=>{if(quitting||Dispatcher.HasShutdownStarted||Interlocked.Exchange(ref refreshQueued,1)!=0)return;Dispatcher.BeginInvoke(DispatcherPriority.Background,()=>{Interlocked.Exchange(ref refreshQueued,0);if(quitting)return;if(home?.IsVisible==true&&homeTab is "Clips" or "Capture" or "Record")ShowHomeTab(homeTab);if(IsVisible&&tab=="Clips")ShowTab("Clips");});};
         preferenceTimer.Tick+=async(_,_)=>{preferenceTimer.Stop();try{await Task.Run(preferences.Save);}catch(Exception e){Log(e.Message);}};
         overlayBody.Content=overlayPages;homeBody.Content=homePages;
+        InitializeRecording();
         ShowTab("Capture");_=engine.RefreshGalleryAsync();
     }
-    internal async Task BeginBackgroundAsync(){if(inspection)return;try{await Task.Run(()=>StorageLocations.Set(preferences.StoragePath));}catch(Exception e){NotificationRequested?.Invoke("Storage unavailable: "+e.Message);}try{preferences.ApplyStartup();}catch(Exception e){Log(e.Message);}autoTimer.Start();var start=EnsureReplayAsync();await Dispatcher.InvokeAsync(WarmOverlayLayout,DispatcherPriority.Background);await start;}
+    internal async Task BeginBackgroundAsync(){if(inspection)return;try{await Task.Run(()=>StorageLocations.Set(preferences.StoragePath));}catch(Exception e){NotificationRequested?.Invoke("Storage unavailable: "+e.Message);}try{preferences.ApplyStartup();}catch(Exception e){Log(e.Message);}_=Task.Run(recorder.Recover);autoTimer.Start();var start=EnsureReplayAsync();await Dispatcher.InvokeAsync(WarmOverlayLayout,DispatcherPriority.Background);await start;}
     private async Task EnsureReplayAsync()
     {
         if(changing||!armed||engine.Active||engine.IsSaving||DateTime.UtcNow<retryAfter||DateTime.UtcNow<engine.RestartAfterUtc)return;
@@ -266,15 +267,15 @@ internal sealed class Shell : Window
     private UIElement Tabs(bool dashboard)
     {
         var row=new StackPanel{Orientation=Orientation.Horizontal};
-        foreach(string name in new[]{"Capture","Clips","Settings"}){var b=Button(name,()=>{if(dashboard)ShowHomeTab(name);else ShowTab(name);});b.Content=Glyph.Labelled(name=="Capture"?Glyph.Capture:name=="Clips"?Glyph.Clips:Glyph.Settings,name);System.Windows.Automation.AutomationProperties.SetName(b,name);b.Padding=new Thickness(16,10,16,10);b.Background=(dashboard?homeTab:tab)==name?Brush("#1B2026"):Brushes.Transparent;b.Foreground=(dashboard?homeTab:tab)==name?ThemePalette.Foreground:Muted;b.BorderBrush=Brushes.Transparent;if(dashboard)homeTabs[name]=b;row.Children.Add(b);}return row;
+        foreach(string name in TabNames){var b=Button(name,()=>{if(dashboard)ShowHomeTab(name);else ShowTab(name);});b.Content=Glyph.Labelled(TabIcon(name),name);System.Windows.Automation.AutomationProperties.SetName(b,name);b.Padding=new Thickness(dashboard?16:9,10,dashboard?16:9,10);b.Background=(dashboard?homeTab:tab)==name?Brush("#1B2026"):Brushes.Transparent;b.Foreground=(dashboard?homeTab:tab)==name?ThemePalette.Foreground:Muted;b.BorderBrush=Brushes.Transparent;if(dashboard)homeTabs[name]=b;row.Children.Add(b);}return row;
     }
     private UIElement Page(bool dashboard,string name)
     {
         var page=new Grid();page.RowDefinitions.Add(new(){Height=GridLength.Auto});page.RowDefinitions.Add(new());if(!dashboard)page.Children.Add(Tabs(false));
-        var view=name=="Capture"?CaptureView(dashboard):name=="Clips"?ClipsView(dashboard):SettingsView(dashboard);
+        var view=name=="Capture"?CaptureView(dashboard):name=="Clips"?ClipsView(dashboard):name=="Record"?RecordView(dashboard):SettingsView(dashboard);
         if(name=="Settings"){Grid.SetRow(view,1);page.Children.Add(view);return page;}
         var scroll=new SmoothScrollViewer{VerticalScrollBarVisibility=name=="Clips"?ScrollBarVisibility.Disabled:ScrollBarVisibility.Hidden,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,VerticalContentAlignment=VerticalAlignment.Stretch,Content=view};
-        if(name is "Capture" or "Clips" && view is FrameworkElement element)element.SetBinding(dashboard&&name=="Capture"?HeightProperty:MinHeightProperty,new System.Windows.Data.Binding("ViewportHeight"){Source=scroll});
+        if((name is "Capture" or "Clips"||dashboard&&name=="Record") && view is FrameworkElement element)element.SetBinding(dashboard&&name is "Capture" or "Record"?HeightProperty:MinHeightProperty,new System.Windows.Data.Binding("ViewportHeight"){Source=scroll});
         Grid.SetRow(scroll,1);page.Children.Add(scroll);return page;
     }
     // Pages stay alive between tab changes. A page is rebuilt only when something it was built from has changed.
@@ -286,7 +287,7 @@ internal sealed class Shell : Window
     {
         var host=dashboard?homePages:overlayPages;
         // Only the Home capture page and the Clips pages show clips.
-        bool showsClips=name=="Clips"||dashboard&&name=="Capture";
+        bool showsClips=name=="Clips"||dashboard&&name is "Capture" or "Record";
         var state=new PageState(showsClips?engine.Gallery:null,showsClips?exportVersion:0,name=="Settings"?settingsVersion:0);
         bool known=pages.TryGetValue((dashboard,name),out var page);
         if(!known||page.State!=state)
@@ -386,8 +387,8 @@ internal sealed class Shell : Window
         }
         Grid.SetRow(columns,1);root.Children.Add(columns);return root;
     }
-    private async void MuteLane(string id,bool muted){try{if(id is "desktop" or "mic"){if(id=="desktop")preferences.Desktop=!muted;else preferences.Mic=!muted;SavePreferences();UpdateStates();await Task.Run(()=>engine.SetAudio(preferences.Desktop,preferences.Mic));}else engine.MuteAudioLane(id,muted);}catch(Exception e){NotificationRequested?.Invoke(e.Message);}}
-    private UIElement AudioToggle(string name,bool desktop,bool dashboard)
+    private async void MuteLane(string id,bool muted){try{if(id is "desktop" or "mic"){if(id=="desktop")preferences.Desktop=!muted;else preferences.Mic=!muted;SavePreferences();UpdateStates();await Task.Run(ApplyAudio);}else engine.MuteAudioLane(id,muted);}catch(Exception e){NotificationRequested?.Invoke(e.Message);}}
+    private UIElement AudioToggle(string name,bool desktop,bool dashboard,string page="")
     {
         bool Current()=>desktop?preferences.Desktop:preferences.Mic;
         var state=Text(Current()?"Enabled":"Muted",10);state.Foreground=Muted;
@@ -395,8 +396,8 @@ internal sealed class Shell : Window
         var icon=Button("",()=>{toggle.IsChecked=!toggle.IsChecked;Apply();});icon.Width=36;icon.Height=36;icon.Padding=new Thickness(9);
         icon.Content=new System.Windows.Shapes.Path{Data=Geometry.Parse(desktop?"M2,8 L6,8 L11,3 L11,21 L6,16 L2,16 Z M15,7 C20,10 20,14 15,17":"M8,5 C8,0 16,0 16,5 L16,12 C16,18 8,18 8,12 Z M4,11 L4,13 C4,23 20,23 20,13 L20,11 M12,22 L12,26"),Stroke=ThemePalette.Foreground,StrokeThickness=1.6,Stretch=Stretch.Uniform};
         row.Children.Add(icon);var text=new StackPanel{VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(7,0,0,0)};text.Children.Add(Text(name));text.Children.Add(state);row.Children.Add(text);
-        async void Apply(){if(desktop)preferences.Desktop=toggle.IsChecked==true;else preferences.Mic=toggle.IsChecked==true;SavePreferences();state.Text=Current()?"Capturing":"Muted";try{await Task.Run(()=>engine.SetAudio(preferences.Desktop,preferences.Mic));}catch(Exception e){state.Text="Unavailable";Log(e.Message);}}
-        stateUpdates[(dashboard?"home-":"overlay-")+(desktop?"desktop":"microphone")]=()=>{toggle.IsChecked=Current();state.Text=Current()?"Enabled":"Muted";};toggle.Click+=(_,_)=>Apply();return row;
+        async void Apply(){if(desktop)preferences.Desktop=toggle.IsChecked==true;else preferences.Mic=toggle.IsChecked==true;SavePreferences();state.Text=Current()?"Capturing":"Muted";try{await Task.Run(ApplyAudio);}catch(Exception e){state.Text="Unavailable";Log(e.Message);}}
+        stateUpdates[(dashboard?"home-":"overlay-")+page+(desktop?"desktop":"microphone")]=()=>{toggle.IsChecked=Current();state.Text=Current()?"Enabled":"Muted";};toggle.Click+=(_,_)=>Apply();return row;
     }
     private static ImageSource LoadImage(string path){var image=new BitmapImage();image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.UriSource=new Uri(path);image.EndInit();image.Freeze();return image;}
     private void OpenEditor(string path,bool trimming=true,bool dashboard=true)
@@ -405,11 +406,12 @@ internal sealed class Shell : Window
         if(!dashboard||home?.IsVisible!=true||home.WindowState==WindowState.Minimized)
         {
             ShowHome();
-            ShowHomeTab("Clips");
+            ShowHomeTab(TabFor(path));
         }
 
         clipViewer?.Close();
-        string[] clips=engine.Gallery.Select(clip=>clip.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        bool recording=ClipCatalog.IsRecording(path);
+        string[] clips=engine.Gallery.Where(clip=>clip.Recording==recording).Select(clip=>clip.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         int index=Array.FindIndex(clips,clip=>string.Equals(clip,path,StringComparison.OrdinalIgnoreCase));
         if(index<0)
         {
@@ -477,7 +479,7 @@ internal sealed class Shell : Window
         if(!dashboard)
         {
             ShowHome();
-            ShowHomeTab("Clips");
+            ShowHomeTab(TabFor(path));
         }
         if(home is null)return;
 
@@ -529,7 +531,11 @@ internal sealed class Shell : Window
     {
         string name=Path.GetFileNameWithoutExtension(path);
         var match=System.Text.RegularExpressions.Regex.Match(name,@"\A(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})_[0-9a-f]{6}(_discord_[0-9a-f]{6})?\z");
-        if(!match.Success)return name;
+        if(!match.Success)
+        {
+            var recording=System.Text.RegularExpressions.Regex.Match(name,@"\ARecording \d{4}-\d{2}-\d{2} (\d{2})-(\d{2})-(\d{2})( \(\d+\))?\z");
+            return recording.Success?$"Recording {recording.Groups[1].Value}:{recording.Groups[2].Value}:{recording.Groups[3].Value}{recording.Groups[4].Value}":name;
+        }
         return $"Replay {match.Groups[2].Value}:{match.Groups[3].Value}:{match.Groups[4].Value}"+(match.Groups[5].Success?" (Discord)":"");
     }
     private void QueueEditExport(string path,ClipFiles.EditSegment[] segments,ClipFiles.VideoSize? size,
@@ -545,7 +551,7 @@ internal sealed class Shell : Window
             export.Completion=RunEditExportAsync(path,segments,size,keep,export);
         }
         exportVersion++;
-        ShowHomeTab("Clips");
+        ShowHomeTab(TabFor(path));
         if(IsVisible&&tab=="Clips")ShowTab("Clips");
     }
 
@@ -614,26 +620,27 @@ internal sealed class Shell : Window
     }
 
     // Unchanged clips keep their card when the list is rebuilt, so one new clip costs one new card.
-    private readonly Dictionary<(bool Dashboard,bool Recent,string Path),(ClipCard Entry,Border Card)> clipCards=new();
-    private readonly Dictionary<(bool Dashboard,bool Recent),int> clipLists=new();
-    private readonly Dictionary<bool,SmoothScrollViewer> clipScrolls=new();
+    private enum ClipList {All,Recent,Recordings}
+    private readonly Dictionary<(bool Dashboard,ClipList List,string Path),(ClipCard Entry,Border Card)> clipCards=new();
+    private readonly Dictionary<(bool Dashboard,ClipList List),int> clipLists=new();
+    private readonly Dictionary<(bool Dashboard,ClipList List),SmoothScrollViewer> clipScrolls=new();
     private const int CardsBeforeFirstPaint=9,CardsPerStep=6;
-    private UIElement ClipsView(bool dashboard,int limit=60)
+    private UIElement ClipsView(bool dashboard,int limit=60,bool recordings=false)
     {
-        bool recent=limit<=3;
+        var recent=recordings?ClipList.Recordings:limit<=3?ClipList.Recent:ClipList.All;
         int build=clipLists[(dashboard,recent)]=clipLists.GetValueOrDefault((dashboard,recent))+1;
         var root=new StackPanel();
-        var tiles=new System.Windows.Controls.Primitives.UniformGrid{Columns=dashboard?3:1};
+        var tiles=new System.Windows.Controls.Primitives.UniformGrid{Columns=!dashboard?1:recordings?2:3};
         int thumbnailHeight=limit==3?76:dashboard?140:150;
         var pendingOutputs=editExports.Values.Where(job=>!job.Overwrite&&job.Output is not null)
             .Select(job=>job.Output!).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var entries=engine.Gallery.Where(clip=>!pendingOutputs.Contains(clip.Path)).Take(limit).ToArray();
+        var entries=engine.Gallery.Where(clip=>clip.Recording==recordings&&!pendingOutputs.Contains(clip.Path)).Take(limit).ToArray();
         if(limit>3)
         {
-            foreach(var error in editExportErrors)
+            foreach(var error in editExportErrors.Where(item=>ClipCatalog.IsRecording(item.Key)==recordings))
                 if(!entries.Any(clip=>StringComparer.OrdinalIgnoreCase.Equals(clip.Path,error.Key)))
                     root.Children.Add(EditExportError(Path.GetFileName(error.Key)+": "+error.Value));
-            foreach(var pending in editExports.Where(job=>!job.Value.Overwrite).Reverse())
+            foreach(var pending in editExports.Where(job=>!job.Value.Overwrite&&ClipCatalog.IsRecording(job.Key)==recordings).Reverse())
             {
                 var placeholder=new StackPanel();
                 placeholder.Children.Add(new Border{Height=thumbnailHeight,Background=ThemePalette.Surface,
@@ -646,7 +653,7 @@ internal sealed class Shell : Window
             }
         }
         var shown=entries.Select(clip=>clip.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach(var key in clipCards.Keys.Where(key=>key.Dashboard==dashboard&&key.Recent==recent&&!shown.Contains(key.Path)).ToArray())clipCards.Remove(key);
+        foreach(var key in clipCards.Keys.Where(key=>key.Dashboard==dashboard&&key.List==recent&&!shown.Contains(key.Path)).ToArray())clipCards.Remove(key);
         void AddCard(ClipCard entry){
             string path=entry.Path;
             var cardKey=(dashboard,recent,path);
@@ -698,19 +705,20 @@ internal sealed class Shell : Window
         }
         AddUntil(CardsBeforeFirstPaint);
         if(next<entries.Length)Dispatcher.BeginInvoke(DispatcherPriority.Background,AddRest);
-        if(tiles.Children.Count==0)root.Children.Add(Text($"No clips yet. Press {preferences.SaveShortcut} to save the last {Duration(preferences.Seconds)}.",12));else root.Children.Add(tiles);
+        if(tiles.Children.Count==0)root.Children.Add(Text(recordings?$"No recordings yet. Press {preferences.RecordShortcut} or Start recording.":$"No clips yet. Press {preferences.SaveShortcut} to save the last {Duration(preferences.Seconds)}.",12));else root.Children.Add(tiles);
         if(limit<=3)return root;
         var page=new Grid();page.RowDefinitions.Add(new(){Height=GridLength.Auto});page.RowDefinitions.Add(new());page.RowDefinitions.Add(new(){Height=GridLength.Auto});
         var gallery=new SmoothScrollViewer{Content=root,VerticalScrollBarVisibility=ScrollBarVisibility.Hidden,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};Grid.SetRow(gallery,1);page.Children.Add(gallery);
         // Keep the scroll position when the list changes.
-        if(clipScrolls.TryGetValue(dashboard,out var before)&&before.VerticalOffset>0)
+        if(clipScrolls.TryGetValue((dashboard,recent),out var before)&&before.VerticalOffset>0)
         {
             double offset=before.VerticalOffset;
             RoutedEventHandler? restore=null;
             restore=(_,_)=>{gallery.Loaded-=restore;gallery.ScrollToVerticalOffset(offset);};
             gallery.Loaded+=restore;
         }
-        clipScrolls[dashboard]=gallery;
+        clipScrolls[(dashboard,recent)]=gallery;
+        if(recordings){page.Children.Remove(gallery);return gallery;}
         var footer=new StackPanel{Margin=new Thickness(0,14,0,0)};footer.Children.Add(new Border{Height=1,Background=ThemePalette.Divider,Margin=new Thickness(0,0,0,12)});var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};actions.Children.Add(Button("Open Clips Folder",()=>OpenFolder()));var transcode=Button("Send a video to Discord",ImportExternalVideo);transcode.SetResourceReference(StyleProperty,"DiscordButton");actions.Children.Add(transcode);footer.Children.Add(actions);Grid.SetRow(footer,2);page.Children.Add(footer);return page;
     }
     private UIElement SettingsView(bool dashboard)
@@ -818,6 +826,7 @@ internal sealed class Shell : Window
         quickLength.SelectionChanged+=(_,_)=>{if(quickLength.SelectedIndex<0)return;preferences.QuickSeconds=quickLengths[quickLength.SelectedIndex];ShortcutApplyRequested?.Invoke(Shortcuts);SavePreferences();};
         Grid.SetColumn(quickLength,1);quickRow.Children.Add(quickLength);shortcuts.Children.Add(quickRow);
         shortcuts.Children.Add(Glyph.WithHelp(Text("Screenshot shortcut",11),"Saves a picture of the screen FLICK is recording."));shortcuts.Children.Add(ShortcutInput(2));
+        shortcuts.Children.Add(Glyph.WithHelp(Text("Record screen shortcut",11),"Starts a normal screen recording. Press it again to stop."));shortcuts.Children.Add(ShortcutInput(4));
         var about=Section("About");
         void AddLink(string label,string url)
         {
@@ -844,16 +853,18 @@ internal sealed class Shell : Window
         });
     }
 
-    private UIElement CaptureDisplayPicker(bool dashboard)
+    private UIElement CaptureDisplayPicker(bool dashboard,bool recording=false)
     {
-        var row=new DockPanel{Margin=new Thickness(dashboard?45:0,5,0,8),LastChildFill=false};
-        var caption=Text("Currently Capturing:",11);
+        bool CanChange()=>recording?CanChangeRecordSettings:CanChangeCaptureSettings;
+        bool Running()=>recording?recorder.Active:engine.Active;
+        var row=new DockPanel{Margin=new Thickness(dashboard&&!recording?45:0,5,0,8),LastChildFill=false};
+        var caption=Text(recording?"Display to record:":"Currently Capturing:",11);
         caption.Foreground=Muted;
         caption.VerticalAlignment=VerticalAlignment.Center;
         caption.Margin=new Thickness(0,0,8,0);
         row.Children.Add(caption);
         var selector=new ComboBox{DisplayMemberPath=nameof(DxgiDisplays.Option.Label),MaxWidth=260,MinWidth=100};
-        System.Windows.Automation.AutomationProperties.SetName(selector,"Capture display");
+        System.Windows.Automation.AutomationProperties.SetName(selector,recording?"Display to record":"Capture display");
         row.Children.Add(selector);
         bool refreshing=false;
         void Refresh()
@@ -861,24 +872,25 @@ internal sealed class Shell : Window
             refreshing=true;
             var options=displayOptions??=DxgiDisplays.Options();
             if(!ReferenceEquals(selector.ItemsSource,options))selector.ItemsSource=options;
-            selector.SelectedItem=engine.Active
-                ?options.FirstOrDefault(option=>string.Equals(option.DeviceName,engine.ActiveDisplayName,StringComparison.OrdinalIgnoreCase))
-                :DxgiDisplays.Choose(options,preferences.CaptureDisplay);
-            selector.IsEnabled=CanChangeCaptureSettings&&options.Length>0;
-            selector.ToolTip=selector.IsEnabled?"Choose the display to capture on resume.":"Pause replay to change the capture display.";
+            selector.SelectedItem=Running()
+                ?options.FirstOrDefault(option=>string.Equals(option.DeviceName,recording?recorder.ActiveDisplayName:engine.ActiveDisplayName,StringComparison.OrdinalIgnoreCase))
+                :DxgiDisplays.Choose(options,recording?preferences.RecordDisplay:preferences.CaptureDisplay);
+            selector.IsEnabled=CanChange()&&options.Length>0;
+            selector.ToolTip=recording?"Choose the display to record.":selector.IsEnabled?"Choose the display to capture on resume.":"Pause replay to change the capture display.";
             if(!selector.IsEnabled)selector.IsDropDownOpen=false;
             refreshing=false;
         }
         selector.SelectionChanged+=(_,_)=>{
             if(refreshing)return;
-            if(CanChangeCaptureSettings&&selector.SelectedItem is DxgiDisplays.Option selected)
+            if(CanChange()&&selector.SelectedItem is DxgiDisplays.Option selected)
             {
-                preferences.CaptureDisplay=selected.Primary?null:selected.Id;
+                string? id=selected.Primary?null:selected.Id;
+                if(recording)preferences.RecordDisplay=id;else preferences.CaptureDisplay=id;
                 SavePreferences();
             }
             Refresh();
         };
-        stateUpdates[dashboard?"home-display":"overlay-display"]=Refresh;
+        stateUpdates[(dashboard?"home-":"overlay-")+(recording?"record-":"")+"display"]=Refresh;
         Refresh();
         return row;
     }
@@ -913,7 +925,7 @@ internal sealed class Shell : Window
         stateUpdates[dashboard?"home-backend":"overlay-backend"]=Refresh;
         Refresh();
     }
-    internal bool CanChangeCaptureSettings=>!armed&&!changing&&!engine.Active&&!quitting;
+    internal bool CanChangeCaptureSettings=>!armed&&!changing&&!engine.Active&&!recorder.Active&&!quitting;
     private QualityControls CreateQualityControls(){qualityControls.RemoveAll(w=>!w.TryGetTarget(out _));var controls=new QualityControls(preferences,()=>CanChangeCaptureSettings,ApplyQualityAsync);qualityControls.Add(new(controls));return controls;}
     private Task ApplyQualityAsync(){if(CanChangeCaptureSettings)SavePreferences();UpdateStates();return Task.CompletedTask;}
     private sealed class DialogOwner(IntPtr handle):System.Windows.Forms.IWin32Window{public IntPtr Handle=>handle;}
@@ -1002,6 +1014,7 @@ internal sealed class Shell : Window
 
     private async Task InstallUpdateAsync(string path,UpdateAsset installer)
     {
+        if(recorder.Active)throw new InvalidOperationException("Stop the recording before installing.");
         if(changing||quitting||clipViewer is not null)
             throw new InvalidOperationException("Finish any capture changes and close the clip viewer before installing.");
         UpdateInstalling=true;
@@ -1012,6 +1025,7 @@ internal sealed class Shell : Window
             if(startupTask is not null)await startupTask.WaitAsync(TimeSpan.FromSeconds(20));
             if(pendingReplaySave is not null)await pendingReplaySave.Task.WaitAsync(TimeSpan.FromSeconds(120));
             await engine.FinishPendingSaveAsync();
+            await recorder.FinishSavesAsync();
             await Task.WhenAll(editExports.Values.Select(export=>export.Completion));
             await engine.FinishValidationAsync().WaitAsync(TimeSpan.FromSeconds(45));
             preferenceTimer.Stop();
@@ -1032,14 +1046,14 @@ internal sealed class Shell : Window
     private void ShowDiscordShare(string path,bool external,bool dashboard)
     {
         if(quitting||editExports.ContainsKey(path))return;
-        if(!dashboard||home?.IsVisible!=true){ShowHome();ShowHomeTab("Clips");}
+        if(!dashboard||home?.IsVisible!=true){ShowHome();ShowHomeTab(external?"Clips":TabFor(path));}
         if(home is not null)new DiscordShareWindow(home,path,external).ShowDialog();
     }
     private TextBox ShortcutInput(int kind){
         var box=new ShortcutField(()=>AllShortcuts[kind],async value=>{
             string[] old=AllShortcuts,changed=AllShortcuts;changed[kind]=value;
             if(changed.Select(Shortcut.Parse).Distinct().Count()!=ShortcutCount)throw new InvalidOperationException("Shortcuts must be different.");
-            void Store(string[] keys){preferences.PanelShortcut=keys[0];preferences.SaveShortcut=keys[1];preferences.ScreenshotShortcut=keys[2];preferences.QuickShortcut=keys[3];}
+            void Store(string[] keys){preferences.PanelShortcut=keys[0];preferences.SaveShortcut=keys[1];preferences.ScreenshotShortcut=keys[2];preferences.QuickShortcut=keys[3];preferences.RecordShortcut=keys[4];}
             Store(changed);
             // Only the edited shortcut has to be free, so one that is already taken does not block changing the others.
             if(ShortcutApplyRequested?.Invoke(Shortcuts) is {} accepted&&!accepted[kind]){Store(old);ShortcutApplyRequested?.Invoke(Shortcuts);return false;}
@@ -1055,7 +1069,7 @@ internal sealed class Shell : Window
         if(quitting)return;
         try
         {
-            string? display=engine.Active?engine.ActiveDisplayName:
+            string? display=recorder.Active?recorder.ActiveDisplayName:engine.Active?engine.ActiveDisplayName:
                 preferences.CaptureDisplay is null?null:DxgiDisplays.Choose(DxgiDisplays.Options(),preferences.CaptureDisplay)?.DeviceName;
             string path=await ScreenshotCapture.SaveAsync(display);
             engine.NotifyClipsChanged();
@@ -1074,6 +1088,7 @@ internal sealed class Shell : Window
     private async Task ToggleReplayAsync()
     {
         if(changing||quitting)return;
+        if(recorder.Active){NotificationRequested?.Invoke("Stop the recording first. Instant replay comes back by itself.");return;}
         autoResumeTimer.Stop();
         armed=!armed;
         if(armed){
@@ -1093,6 +1108,7 @@ internal sealed class Shell : Window
     // Rebuilt only when the state flips, because this runs on every status refresh.
     private void SetPauseContent(Button button)
     {
+        button.IsEnabled=!recorder.Active;
         string text=armed?"Pause":"Resume";
         if(Equals(button.Tag,text))return;
         button.Tag=text;button.Content=Glyph.Labelled(armed?Glyph.Pause:Glyph.Play,text,!armed);
@@ -1101,7 +1117,7 @@ internal sealed class Shell : Window
     private ReplaySaveButton SaveButton(){saveButtons.RemoveAll(w=>!w.TryGetTarget(out _));var button=new ReplaySaveButton(()=>_=SaveClipAsync(),()=>preferences.SaveShortcut);button.SetAvailable(CanSaveReplay);button.SetState(saveState);saveButtons.Add(new(button));return button;}
     private void UpdateSaveButtons(){for(int i=saveButtons.Count-1;i>=0;i--)if(saveButtons[i].TryGetTarget(out var button)){button.SetAvailable(CanSaveReplay);button.SetState(saveState);}else saveButtons.RemoveAt(i);}
     public async Task SaveClipAsync(int? length=null){
-        if(!CanSaveReplay){NotificationRequested?.Invoke(!armed?"Resume replay before saving a clip.":"Replay is not ready. Please try again shortly.");return;}
+        if(!CanSaveReplay){NotificationRequested?.Invoke(recorder.Active?"Instant replay is off while you are recording your screen.":!armed?"Resume replay before saving a clip.":"Replay is not ready. Please try again shortly.");return;}
         if(!saveAdmission.TryEnter())return;pendingReplaySave=new(TaskCreationOptions.RunContinuationsAsynchronously);Guid request=saveRequest=Guid.NewGuid();saveState=1;UpdateSaveButtons();bool saved=false;
         try{if(changing)throw new InvalidOperationException("Capture is recovering. Please try again shortly.");string file=await Task.Run(()=>engine.SaveAsync(length??preferences.Seconds,request));saved=true;saveState=2;if(!quitting){SavedClipNotification?.Invoke(file);NotificationRequested?.Invoke("Replay saved: "+Path.GetFileName(file));}}
         catch(Exception e){saveState=0;NotificationRequested?.Invoke(e.Message);}finally{saveAdmission.Exit();pendingReplaySave.TrySetResult();pendingReplaySave=null;UpdateSaveButtons();}
@@ -1122,7 +1138,7 @@ internal sealed class Shell : Window
             {NotificationRequested?.Invoke("Could not open the screenshot.");}
             return;
         }
-        ShowHomeTab("Clips");
+        ShowHomeTab(TabFor(path));
         OpenEditor(path,false,true);
     }
     private void OpenScreenshotPreview(ImageSource image)
@@ -1194,8 +1210,8 @@ internal sealed class Shell : Window
         transition++;presentation?.Remove(this);overlaySurface.Opacity=0;Hide();
     }
     private IntPtr Hook(IntPtr h,int message,IntPtr w,IntPtr l,ref bool handled){if(message==0x21){handled=true;return new IntPtr(3);}return IntPtr.Zero;}
-    public void SetHotkeyState(bool[] accepted){int taken=Array.IndexOf(accepted,false);hotkeyWarning=taken<0?"":new[]{"Overlay","FLICK It","Screenshot","Quick clip"}[taken]+" shortcut is in use";UpdateStates();}
-    public async Task StopBeforeExitAsync(){quitting=true;armed=false;autoTimer.Stop();autoResumeTimer.Stop();listeningField?.CancelCapture();if(startupTask is not null)try{await startupTask.WaitAsync(TimeSpan.FromSeconds(20));}catch(Exception e){Log(e.Message);}await engine.StopAsync();await engine.FinishPendingSaveAsync();await Task.WhenAll(editExports.Values.Select(export=>export.Completion));quitting=true;home?.Close();}
+    public void SetHotkeyState(bool[] accepted){int taken=Array.IndexOf(accepted,false);hotkeyWarning=taken<0?"":new[]{"Overlay","FLICK It","Screenshot","Quick clip","Record screen"}[taken]+" shortcut is in use";UpdateStates();}
+    public async Task StopBeforeExitAsync(){quitting=true;armed=false;autoTimer.Stop();autoResumeTimer.Stop();listeningField?.CancelCapture();if(startupTask is not null)try{await startupTask.WaitAsync(TimeSpan.FromSeconds(20));}catch(Exception e){Log(e.Message);}await recorder.StopAsync();await engine.StopAsync();await engine.FinishPendingSaveAsync();await recorder.FinishSavesAsync();await Task.WhenAll(editExports.Values.Select(export=>export.Completion));quitting=true;home?.Close();}
     public void Release(){quitting=true;updateTimer.Stop();if(!inspection)Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplaySettingsChanged;updateLifetime.Cancel();preferenceTimer.Stop();dismissTimer.Stop();autoTimer.Stop();autoResumeTimer.Stop();ReleaseEditors();ObserveUi(false);CancelPresentationReady();presentation?.Remove(this);home?.Close();}
     public static void OpenFolder(string? file=null){Directory.CreateDirectory(ReplayEngine.SaveFolder);var p=new ProcessStartInfo("explorer.exe"){UseShellExecute=true};p.ArgumentList.Add(file is null?ReplayEngine.SaveFolder:Path.GetDirectoryName(file)!);Process.Start(p);}
     private static void Log(string message){Directory.CreateDirectory(ReplayEngine.DataFolder);File.AppendAllText(Path.Combine(ReplayEngine.DataFolder,"ui.log"),DateTimeOffset.Now.ToString("O")+" "+message+Environment.NewLine);}

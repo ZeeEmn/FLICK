@@ -11,7 +11,7 @@ internal sealed class App : System.Windows.Application
 {
     private Forms.NotifyIcon? tray;
     private HudWindow? hud;
-    private void UpdateHud(){if(hud is not null&&shell is not null&&engine is not null){var settings=shell.Preferences;hud.Update(settings.HudEnabled,settings.HudPosition,engine.Active,engine.MicrophoneLive,engine.ActiveDisplayName);}}
+    private void UpdateHud(){if(hud is not null&&shell is not null&&engine is not null){var settings=shell.Preferences;var recorder=shell.Recorder;bool recording=recorder.Active;hud.Update(settings.HudEnabled,settings.HudPosition,engine.Active,recording?recorder.MicrophoneLive:engine.MicrophoneLive,recording?recorder.ActiveDisplayName:engine.ActiveDisplayName,recording);if(tray is not null)tray.Text=recording?"FLICK - recording screen":engine.Active?"FLICK - replay recording":"FLICK - replay paused";}}
     private void AudioStateChanged()=>Dispatcher.BeginInvoke(UpdateHud);
     private void ThemeSystemChanged(object sender,Microsoft.Win32.UserPreferenceChangedEventArgs args)=>Dispatcher.BeginInvoke(ThemePalette.SystemChanged);
     private Shell? shell;
@@ -53,6 +53,8 @@ internal sealed class App : System.Windows.Application
         menu.Items.Add("Open FLICK Home",null,(_,_)=>shell.ShowHome());
         var replayMenuItem=menu.Items.Add("FLICK It",null,async(_,_)=>await shell.SaveClipAsync());
         replayMenuItem.Enabled=shell.CanSaveReplay;menu.Opening+=(_,_)=>replayMenuItem.Enabled=shell.CanSaveReplay;
+        var recordMenuItem=menu.Items.Add("Start recording",null,async(_,_)=>await shell.ToggleRecordingAsync());
+        menu.Opening+=(_,_)=>recordMenuItem.Text=shell.Recorder.Active?"Stop recording":"Start recording";
         menu.Items.Add("Open clips folder",null,(_,_)=>Shell.OpenFolder());
         menu.Items.Add("Exit",null,async(_,_)=>{if(shell.UpdateInstalling)return;await shell.StopBeforeExitAsync();Shutdown();});
         tray=new Forms.NotifyIcon{Text="FLICK - replay paused",Icon=new System.Drawing.Icon(Path.Combine(AppContext.BaseDirectory,"Assets","flick.ico")),Visible=true,ContextMenuStrip=menu};
@@ -63,8 +65,9 @@ internal sealed class App : System.Windows.Application
         shell.UpdateFound+=message=>{if(tray is not null&&SilentNotice.Show(tray,"FLICK update",message))notifiedUpdate=true;};
         engine.Changed+=message=>Dispatcher.BeginInvoke(()=>
         {
-            UpdateHud();if(tray is not null)tray.Text=engine.Active?"FLICK - replay recording":"FLICK - replay paused";
+            UpdateHud();
         });
+        shell.Recorder.Changed+=()=>Dispatcher.BeginInvoke(UpdateHud);
         var showPatchNotes=PatchNotes.Prepare();
         _=shell.BeginBackgroundAsync();
         shell.ShowHome();
@@ -74,7 +77,7 @@ internal sealed class App : System.Windows.Application
         shell.StartUpdateChecks();
     }
     private void ClearShortcuts(){if(messages is not null)for(int id=1;id<=Shell.ShortcutCount;id++)UnregisterHotKey(messages.Handle,id);}
-    // Order: overlay, FLICK It, screenshot, quick clip. Returns which ones Windows accepted. An empty one is switched off.
+    // Order: overlay, FLICK It, screenshot, quick clip, record. Returns which ones Windows accepted. An empty one is switched off.
     private bool[] SetShortcuts(string[] shortcuts)
     {
         var accepted=new bool[shortcuts.Length];
@@ -99,6 +102,7 @@ internal sealed class App : System.Windows.Application
             else if(wParam.ToInt32()==2)_=shell.SaveClipAsync();
             else if(wParam.ToInt32()==3)_=shell.SaveScreenshotAsync();
             else if(wParam.ToInt32()==4)_=shell.SaveClipAsync(shell.Preferences.QuickSeconds);
+            else if(wParam.ToInt32()==5)_=shell.ToggleRecordingAsync();
         }
         return IntPtr.Zero;
     }
@@ -107,6 +111,6 @@ internal sealed class App : System.Windows.Application
         if(engine is not null)engine.AudioChanged-=AudioStateChanged;if(shell is not null)shell.ViewSettingsChanged-=UpdateHud;Microsoft.Win32.SystemEvents.UserPreferenceChanged-=ThemeSystemChanged;hud?.Close();tray?.Dispose();
         if(messages is not null){ClearShortcuts();messages.RemoveHook(MessageHook);messages.Dispose();messages=null;}
         if(engine is not null)CrashLog.Write("Exited normally");
-        shell?.Release();engine?.Dispose();instance?.Dispose();base.OnExit(e);
+        shell?.Release();shell?.Recorder.Dispose();engine?.Dispose();instance?.Dispose();base.OnExit(e);
     }
 }

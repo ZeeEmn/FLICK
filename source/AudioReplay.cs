@@ -291,6 +291,26 @@ internal sealed class AudioReplay : IDisposable
         }
         StateChanged?.Invoke();
     }
+    // Hands over everything captured since the last call, for writing straight to disk.
+    // A lane that has not delivered anything, such as a microphone that is off, has null packets.
+    internal List<(string Title,WaveFormat Format,List<(double Start,byte[] Sound)>? Packets)> Drain()
+    {
+        Track[] tracks;
+        lock(matrixGate)tracks=Lanes().Select(l=>l.Lane).ToArray();
+        var result=new List<(string,WaveFormat,List<(double,byte[])>?)>();
+        foreach(var track in tracks)
+        {
+            List<(double,byte[])>? packets=null;
+            lock(track.Gate)
+                while(track.Packets.TryDequeue(out var packet))
+                {
+                    packets??=new();
+                    if(packet.Bytes is {} sound)packets.Add((packet.Start,sound));
+                }
+            result.Add((track.Title,track.Format,packets));
+        }
+        return result;
+    }
     internal sealed record AudioTrackFile(string Path,string Title);
     internal List<AudioTrackFile> Snapshot(double start,double seconds,string prefix)
     {

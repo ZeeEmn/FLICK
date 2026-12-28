@@ -16,6 +16,10 @@ internal sealed class ProductSettings
     public int Seconds {get;set;}=60;
     public string Profile {get;set;}="Balanced";
     public int FrameRate {get;set;}=60;
+    // Screen recording has its own quality and display. They start as a copy of the replay choices.
+    public string? RecordProfile {get;set;}
+    public int RecordFrameRate {get;set;}=60;
+    public string? RecordDisplay {get;set;}
     public string CaptureBackend {get;set;}=WgcCapture.Dxgi;
     public string? CaptureDisplay {get;set;}
     public string Codec {get;set;}="h264";
@@ -26,6 +30,7 @@ internal sealed class ProductSettings
     public string SaveShortcut {get;set;}="Alt + F10";
     public string ScreenshotShortcut {get;set;}="Alt + 0";
     public string QuickShortcut {get;set;}="Alt + F9";
+    public string RecordShortcut {get;set;}="Alt + F8";
     // Seconds saved by the quick shortcut. Zero turns it off.
     public int QuickSeconds {get;set;}=30;
     public bool LaunchOnLogin {get;set;}=true;
@@ -34,6 +39,9 @@ internal sealed class ProductSettings
         Profile=QualityProfiles.Normalize(Profile);FrameRate=FrameRate==30?30:60;
         CaptureBackend=WgcCapture.Normalize(CaptureBackend);
         if(string.IsNullOrWhiteSpace(CaptureDisplay)||CaptureDisplay.Length>260)CaptureDisplay=null;
+        if(RecordProfile is null){RecordProfile=Profile;RecordFrameRate=FrameRate;RecordDisplay=CaptureDisplay;}
+        RecordProfile=QualityProfiles.Normalize(RecordProfile);RecordFrameRate=RecordFrameRate==30?30:60;
+        if(string.IsNullOrWhiteSpace(RecordDisplay)||RecordDisplay.Length>260)RecordDisplay=null;
         if(HudPosition is not ("Top-Right" or "Top-Left" or "Bottom-Right" or "Bottom-Left"))HudPosition="Top-Right";
         if(!ThemePalette.Variants.Contains(ThemeVariant))ThemeVariant="System Default";
         if(!ThemePalette.ValidHex(AccentHex))AccentHex=ThemePalette.DefaultAccent;
@@ -43,8 +51,8 @@ internal sealed class ProductSettings
         Seconds=Math.Clamp(Seconds,1,300);
         if(InputId?.Length>2048)InputId=null;
         var used=new HashSet<(uint,uint)>();
-        string Unique(string value,string fallback){foreach(string candidate in new[]{value,fallback,"Alt + Z","Alt + F10","Alt + 0","Ctrl + Alt + F12","Ctrl + Shift + F12","Ctrl + Alt + F11"})try{if(candidate.Length<=64&&used.Add(Shortcut.Parse(candidate)))return candidate;}catch(FormatException){}catch(NullReferenceException){}throw new InvalidOperationException("No valid shortcut available.");}
-        PanelShortcut=Unique(PanelShortcut,"Alt + Z");SaveShortcut=Unique(SaveShortcut,"Alt + F10");ScreenshotShortcut=Unique(ScreenshotShortcut,"Alt + 0");QuickShortcut=Unique(QuickShortcut,"Alt + F9");
+        string Unique(string value,string fallback){foreach(string candidate in new[]{value,fallback,"Alt + Z","Alt + F10","Alt + 0","Ctrl + Alt + F12","Ctrl + Shift + F12","Ctrl + Alt + F11","Ctrl + Alt + F10"})try{if(candidate.Length<=64&&used.Add(Shortcut.Parse(candidate)))return candidate;}catch(FormatException){}catch(NullReferenceException){}throw new InvalidOperationException("No valid shortcut available.");}
+        PanelShortcut=Unique(PanelShortcut,"Alt + Z");SaveShortcut=Unique(SaveShortcut,"Alt + F10");ScreenshotShortcut=Unique(ScreenshotShortcut,"Alt + 0");QuickShortcut=Unique(QuickShortcut,"Alt + F9");RecordShortcut=Unique(RecordShortcut,"Alt + F8");
         QuickSeconds=Math.Clamp(QuickSeconds,0,300);
     }
     internal static ProductSettings Load(){

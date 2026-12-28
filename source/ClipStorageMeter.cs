@@ -50,7 +50,7 @@ internal sealed class ClipStorageMeter : StackPanel
                     var (used,total,free)=await Task.Run(()=>Measure(folder));
                     if(!IsLoaded||folder!=StorageLocations.Current)continue;
                     bar.Value=total>0?bar.Maximum*Math.Clamp((double)used/total,0,1):0;
-                    summary.Text=$"{Format(used)} in FLICK clips and screenshots · {Format(free)} free of {Format(total)} on this drive";
+                    summary.Text=$"{Format(used)} in FLICK clips, recordings and screenshots · {Format(free)} free of {Format(total)} on this drive";
                 }
                 catch(Exception e) when(e is IOException or UnauthorizedAccessException)
                 {
@@ -66,8 +66,8 @@ internal sealed class ClipStorageMeter : StackPanel
     internal static (long Used,long Total,long Free) Measure(string folder)
     {
         long used=0;
-        if(Directory.Exists(folder))
-            foreach(string path in Directory.EnumerateFiles(folder,"*",new EnumerationOptions{AttributesToSkip=FileAttributes.ReparsePoint}))
+        foreach(string place in new[]{folder,ScreenRecorder.FolderIn(folder)}.Where(Directory.Exists))
+            foreach(string path in Directory.EnumerateFiles(place,"*",new EnumerationOptions{AttributesToSkip=FileAttributes.ReparsePoint}))
             {
                 string name=Path.GetFileName(path);
                 bool clip=name.EndsWith(".mp4",StringComparison.OrdinalIgnoreCase)&&!name.EndsWith(".saving.mp4",StringComparison.OrdinalIgnoreCase);
