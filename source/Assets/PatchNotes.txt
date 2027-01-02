@@ -1,34 +1,14 @@
-# Patch Notes V1.5:
+# Patch Notes V1.5.1:
 
 ## New:
 
-### Send To Discord
-Connect a channel once, then send clips straight from FLICK with a message. Clips over 10 MB are shrunk to fit, and your original stays unchanged. Only the mixed audio is sent. This replaces Compress for Discord.
-
-### Quick Clip
-Press Alt + F9 to save just the last 30 seconds. Change the shortcut, the length, or turn it off in Settings, under Shortcuts.
-
-### New Clip Preview
-A cleaner player with a scrubber that moves as fast as your screen refreshes. Space plays and pauses, M mutes, and the left and right arrows skip five seconds.
+### Screen Recording
+Record your screen for as long as you like from the new Record tab, or press Alt + F8 to start and stop. It has its own quality, frame rate and display settings. Instant replay stops while you record and comes back when you finish, unless you had paused it.
 
 ## Bug Fixes:
 
-### Sound Follows Your Headset
-Clips keep their sound when you switch speakers or headset, and your microphone comes back after being unplugged.
+### Core Audio Error At Startup
+FLICK no longer shows an error when Windows has no speakers or microphone ready yet. It keeps recording video and connects the sound when the device appears.
 
-### No More Black Screenshots
-Screenshots now use the same source as your clips. If a screen still comes out black, FLICK tells you instead of saving it.
-
-### Preview Volume Slider
-The slider can be dragged from anywhere. Clicking beside the dot no longer jumps to silent or full volume.
-
-## QOL Changes:
-
-### Faster Shrinking
-Shrinking a two-minute clip took 21 seconds instead of 86 in our test on one PC with an RTX 2070 SUPER.
-
-### Update Alerts
-FLICK quietly checks for updates every 30 minutes. When there is one, you get a silent notification and a red Update available button.
-
-### Refreshed Buttons
-FLICK It, Pause and the main tabs have clear icons.
+### Extra Audio Sources Reconnect
+Devices added under Audio lanes come back by themselves after being unplugged.

@@ -202,7 +202,8 @@ internal sealed partial class Shell : Window
                 wgcFallback=true;
                 if(!quitting)NotificationRequested?.Invoke("Windows Graphics Capture (Beta) could not start. Using DXGI for this replay session.");
             }
-            if(!quitting)engine.SetAudio(preferences.Desktop,preferences.Mic);
+            // Audio devices can appear after FLICK at sign-in. Video keeps running and AudioReplay keeps trying them.
+            if(!quitting)try{engine.SetAudio(preferences.Desktop,preferences.Mic);}catch(Exception e){Log("Audio unavailable: "+e.Message);}
             if(notifyAutoResume&&engine.Active&&!quitting){
                 notifyAutoResume=false;
                 NotificationRequested?.Invoke("Replay resumed automatically.");

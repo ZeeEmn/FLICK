@@ -34,6 +34,7 @@ internal sealed class AudioReplay : IDisposable
         internal (int Index,Track Lane)[] Channels=[];
         internal AudioEndpointVolumeNotificationDelegate? VolumeNotice;
         internal string Title="Audio";
+        internal string? Problem;
         public void Dispose(){Enabled=false;Available=false;if(Device is not null&&VolumeNotice is not null)Device.AudioEndpointVolume.OnVolumeNotification-=VolumeNotice;Capture?.StopRecording();Capture?.Dispose();Device?.Dispose();Capture=null;Device=null;}
     }
     private readonly Track desktop=new(){Title="Desktop Audio"},mic=new(){Title="Microphone",Input=true};
@@ -46,7 +47,7 @@ internal sealed class AudioReplay : IDisposable
     private int history;
     private readonly Timer follower;
     private bool desktopWanted,micWanted,disposed;
-    private string? micId,followProblem;
+    private string? micId;
     internal AudioReplay(Stopwatch clock,int seconds){this.clock=clock;history=seconds;follower=new Timer(_=>FollowDevices());}
     internal void SetHistory(int seconds)=>history=Math.Clamp(seconds,1,300);
     internal static string[] Microphones(){using var devices=new MMDeviceEnumerator();var result=new List<string>();foreach(var device in devices.EnumerateAudioEndPoints(DataFlow.Capture,DeviceState.Active))using(device)result.Add(device.ID+"|"+device.FriendlyName);return result.ToArray();}
@@ -81,7 +82,11 @@ internal sealed class AudioReplay : IDisposable
                 var track=new Track{Title=source.Title,Input=source.IsInput,Enabled=true,
                     Channels=source.Channels?.Select(c=>(c.Index,new Track{Title=c.Name??$"Input {c.Index+1}",Enabled=true})).ToArray()??[]};
                 try{SetTrack(track,true,source.IsInput,source.Id);}
-                catch(Exception e){PrivateLog.Write("audio.log",e.Message);}
+                catch(Exception e)
+                {
+                    PrivateLog.Write("audio.log",track.Problem=track.Title+": "+e.Message);
+                    track.Enabled=true;
+                }
                 extra.Add(source.Id,track);
             }
             if(!disposed)follower.Change(1000,Timeout.Infinite);
@@ -95,8 +100,9 @@ internal sealed class AudioReplay : IDisposable
         lock(matrixGate)
         {
             desktopWanted=output;micWanted=input&&!microphoneIsSplit;micId=inputId;
-            SetTrack(desktop,output,false,null);
-            SetTrack(mic,input&&!microphoneIsSplit,true,inputId);
+            // One missing device must not stop the other from changing.
+            try{SetTrack(desktop,output,false,null);}
+            finally{SetTrack(mic,input&&!microphoneIsSplit,true,inputId);}
         }
         StateChanged?.Invoke();
     }
@@ -109,12 +115,22 @@ internal sealed class AudioReplay : IDisposable
         {
             if(disposed)return;
             changed=Follow(desktop,desktopWanted,false,null)|Follow(mic,micWanted,true,micId);
+            foreach(var (id,track) in extra)
+            {
+                // Skip a source that the default desktop or microphone lane already records.
+                if(track.Available||IsDevice(desktop,id)||IsDevice(mic,id))continue;
+                bool enabled=track.Enabled;
+                changed|=Follow(track,true,track.Input,id,enabled);
+                track.Enabled=enabled;
+            }
             follower.Change(1000,Timeout.Infinite);
         }
         if(changed)StateChanged?.Invoke();
     }
 
-    private bool Follow(Track track,bool wanted,bool input,string? id)
+    private static bool IsDevice(Track track,string id)=>string.Equals(track.Device?.ID,id,StringComparison.OrdinalIgnoreCase);
+
+    private bool Follow(Track track,bool wanted,bool input,string? id,bool unmuted=true)
     {
         if(!wanted)return false;
         bool wasAvailable=track.Available;
@@ -125,8 +141,8 @@ internal sealed class AudioReplay : IDisposable
             if(target.State!=DeviceState.Active||
                 wasAvailable&&string.Equals(target.ID,track.Device?.ID,StringComparison.OrdinalIgnoreCase))return false;
             track.Dispose();
-            SetTrack(track,true,input,id);
-            followProblem=null;
+            SetTrack(track,true,input,id,unmuted);
+            track.Problem=null;
             PrivateLog.Write("audio.log",track.Title+" reconnected.");
             return true;
         }
@@ -134,7 +150,7 @@ internal sealed class AudioReplay : IDisposable
         {
             // Tried again every second, so log each problem once.
             string problem=track.Title+": "+e.Message;
-            if(followProblem!=problem)PrivateLog.Write("audio.log",followProblem=problem);
+            if(track.Problem!=problem)PrivateLog.Write("audio.log",track.Problem=problem);
             return wasAvailable!=track.Available;
         }
     }
@@ -144,9 +160,9 @@ internal sealed class AudioReplay : IDisposable
             ?devices.GetDefaultAudioEndpoint(DataFlow.Capture,Role.Communications)
             :devices.GetDefaultAudioEndpoint(DataFlow.Render,Role.Multimedia);
 
-    private void SetTrack(Track track,bool enabled,bool input,string? id)
+    private void SetTrack(Track track,bool enabled,bool input,string? id,bool unmuted=true)
     {
-        track.Enabled=enabled;track.Input=input;
+        track.Enabled=enabled&&unmuted;track.Input=input;
         if(!enabled||track.Capture is not null)return;
         try
         {
@@ -174,6 +190,9 @@ internal sealed class AudioReplay : IDisposable
                 if(track.Channels.Any(c=>c.Index>=format.Channels))
                     throw new IOException("A selected input channel is no longer available.");
                 var splitter=new AudioInputChannels(format);
+                // Audio already kept for a lane can only continue in the same format.
+                if(track.Channels.Any(c=>c.Lane.Latest is not null&&!c.Lane.Format.Equals(splitter.MonoFormat)))
+                    throw new IOException("The audio format changed. Restart replay to use this source.");
                 capture.WaveFormat=format;
                 foreach(var (_,lane) in track.Channels)lane.Format=splitter.MonoFormat;
                 capture.DataAvailable+=(_,e)=>StoreChannels(track,splitter,e.Buffer,e.BytesRecorded);

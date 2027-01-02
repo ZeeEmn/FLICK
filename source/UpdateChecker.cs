@@ -45,7 +45,8 @@ internal static class UpdateChecker
             if(!root.TryGetProperty("tag_name",out var tagValue)||tagValue.ValueKind!=JsonValueKind.String)return new(UpdateState.Unavailable,"The release version could not be read.");
             string tag=tagValue.GetString()!;
             if(tag.Length>40||!Regex.IsMatch(tag,@"\Av?\d+\.\d+\.\d+\z",RegexOptions.CultureInvariant)||!Version.TryParse(tag.TrimStart('v'),out var version))return new(UpdateState.Unavailable,"The release version format is unsupported.");
-            return version>current?new(UpdateState.Available,"FLICK "+version.ToString(3)+" is available.",tag,FindInstaller(root,tag,version)):new(UpdateState.Current,"FLICK "+current.ToString(3)+" is up to date.");
+            // A preview has the number of the release it leads to, so that release is an update for it.
+            return version>current||version==current&&DisplayVersion.Contains('-')?new(UpdateState.Available,"FLICK "+version.ToString(3)+" is available.",tag,FindInstaller(root,tag,version)):new(UpdateState.Current,"FLICK "+current.ToString(3)+" is up to date.");
         }catch(OperationCanceledException){return new(UpdateState.Unavailable,cancellation.IsCancellationRequested?"Update check cancelled.":"Update check timed out. Recording is unaffected.");}
         catch(Exception e) when(e is HttpRequestException or IOException or JsonException or InvalidOperationException or FormatException){return new(UpdateState.Unavailable,"Unable to check for updates. Check your connection and try again.");}
     }

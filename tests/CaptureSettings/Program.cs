@@ -4,6 +4,12 @@ using System.Runtime.Loader;
 using System.Windows;
 using System.Windows.Controls;
 
+sealed class Release(string tag):System.Net.Http.HttpMessageHandler
+{
+    protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request,CancellationToken cancellation)=>
+        Task.FromResult(new System.Net.Http.HttpResponseMessage{Content=new System.Net.Http.StringContent("{\"tag_name\":\""+tag+"\"}")});
+}
+
 static class Program
 {
     const BindingFlags I=BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
@@ -122,6 +128,27 @@ static class Program
                 autoResume.SetValue(shellPreferences,false);
                 updateTimer.Invoke(shell,null);
                 Check(!timer.IsEnabled,"Turning auto-resume off cancels the pending resume");
+                string Offered(string tag)
+                {
+                    using var client=new System.Net.Http.HttpClient(new Release(tag));
+                    var check=(Task)Type("UpdateChecker").GetMethod("CheckCoreAsync",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[client,new Version(assembly.GetName().Version!.ToString(3)),CancellationToken.None])!;
+                    check.GetAwaiter().GetResult();
+                    var result=check.GetType().GetProperty("Result")!.GetValue(check)!;
+                    return result.GetType().GetProperty("State",I)!.GetValue(result)!.ToString()!;
+                }
+                var number=assembly.GetName().Version!;
+                bool preview=((string)Type("UpdateChecker").GetProperty("DisplayVersion",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!).Contains('-');
+                Check(Offered("v"+number.ToString(3))==(preview?"Available":"Current"),"The final release is offered to a preview only");
+                Check(Offered("v1.0.0")=="Current","An older release is never offered");
+                var audioType=Type("AudioReplay");
+                using(var missing=(IDisposable)Activator.CreateInstance(audioType,I,null,[System.Diagnostics.Stopwatch.StartNew(),30],null)!)
+                {
+                    var source=Activator.CreateInstance(Type("AudioSourceSetting"),["{0.0.1.00000000}.{11111111-2222-3333-4444-555555555555}","Missing",true,null])!;
+                    var sources=Array.CreateInstance(source.GetType(),1);sources.SetValue(source,0);
+                    audioType.GetMethod("Configure",I)!.Invoke(missing,[false,false,null,sources]);
+                    var meter=((Array)audioType.GetMethod("Meters",I)!.Invoke(missing,null)!).Cast<object>().Single(m=>(string)m.GetType().GetProperty("Title")!.GetValue(m)! == "Missing");
+                    Check((bool)meter.GetType().GetProperty("Enabled")!.GetValue(meter)!&&!(bool)meter.GetType().GetProperty("Available")!.GetValue(meter)!,"A missing audio source waits for its device");
+                }
                 string notes;
                 using(var resource=assembly.GetManifestResourceStream("Flick.PatchNotes.txt")!)
                 using(var reader=new StreamReader(resource))notes=reader.ReadToEnd();
@@ -146,7 +173,7 @@ static class Program
                     "QOL and bug fix developer notes start collapsed");
                 var version=(TextBlock)Type("Shell").GetMethod("VersionLabel",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,null)!;
                 string build="FLICK v"+assembly.GetName().Version!.ToString(3);
-                Check((version.Text==build||version.Text.StartsWith(build+"-dev."))&&
+                Check((version.Text==build||version.Text.StartsWith(build+"-dev.")||version.Text.StartsWith(build+"-preview."))&&
                     !version.Text.Contains('+'),"Home footer uses the build version without commit metadata");
                 Check((string)Type("ProductSettings").GetProperty("CaptureBackend")!.GetValue(shellPreferences)! == "Windows Graphics Capture (Beta)"&&Allowed(),
                     "Selecting WGC Beta while paused records the preference without starting replay");

@@ -1,5 +1,23 @@
 # Release notes
 
+### 1.5.1-preview.1
+
+**Added**
+
+ * **Screen recording**: a **Record** tab and an `Alt + F8` shortcut that record the screen until you stop. Quality, frame rate and display are set separately from instant replay
+ * Instant replay stops while a recording runs and resumes afterwards, unless it was already paused
+ * Recordings are written to disk as they run and saved in the `Recordings` folder inside the clips folder. If the capture process stops, recording continues in a second file. An interrupted recording is finished the next time FLICK starts
+
+**Fixed**
+
+ * Fixed the `Core Audio error 0x80070490` notification when Windows has no default speakers or microphone as FLICK starts (#2)
+ * Fixed extra devices under Audio lanes not reconnecting after being removed, or when missing at startup
+
+**Known limitations**
+
+ * Screen recording has only been tested with short recordings on an NVIDIA card, not in full-screen games or on AMD and Intel graphics cards
+ * Clips and recordings have no sound from a device until Windows makes it available
+
 ### 1.5.0
 
 **Added**
