@@ -31,7 +31,7 @@ Check screenshots, clips and logs for private information before you post them.
 AI-assisted and agent-written code is allowed, with three rules:
 
 - **Say so.** State in the pull request that you used AI, which tool, and what it did.
-- **Understand it.** Explain the bug and your fix in your own words, without AI. Expect questions in review.
+- **Understand it.** Explain the bug and your fix in your own words, without AI.
 - **Test it yourself.** Run the change on a real PC. An AI saying that it works is not a test.
 
 Pull requests that hide AI use, or whose author cannot explain them, will be closed.
